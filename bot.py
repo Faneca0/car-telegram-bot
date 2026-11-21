@@ -1,0 +1,237 @@
+import os
+import re
+from datetime import datetime
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application, CommandHandler, MessageHandler, CallbackQueryHandler,
+    filters, ContextTypes
+)
+
+from database import (
+    init_db, upsert_vehicle, add_event, get_vehicle_data,
+    is_user_allowed, grant_access
+)
+from connectors import run_all_connectors
+from vision_ocr import extract_vehicle_id_vision
+from analyzer import parse_pdf_document, analyze_full
+from pdf_generator import generate_pdf_report
+
+TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "COLOCA_AQUI_O_TEU_TOKEN")
+OWNER_ID = int(os.getenv("OWNER_ID", "0"))
+INVITE_CODE = os.getenv("INVITE_CODE", "AMIGO123")
+
+VIN_REGEX = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$", re.IGNORECASE)
+PLATE_REGEX = re.compile(
+    r"^(?:[A-Z]{2}-\d{2}-[A-Z]{2}|\d{2}-[A-Z]{2}-\d{2}|\d{2}-\d{2}-[A-Z]{2}|[A-Z]{2}-\d{2}-\d{2}|[A-Z]{1,3}[-\s]?\d{1,4}[-\s]?[A-Z]{0,3})$",
+    re.IGNORECASE
+)
+
+USER_ACTIVE_KEY = {}
+PENDING_CONFIRMATIONS = {}  # token_curto -> (kind, value)
+
+def normalize_identifier(text: str):
+    cleaned = text.strip().upper()
+    if VIN_REGEX.match(cleaned):
+        return "VIN", cleaned
+    compact = re.sub(r"\s+", "-", cleaned)
+    if PLATE_REGEX.match(compact) and len(re.sub(r"[^A-Z0-9]", "", compact)) >= 4:
+        return "PLATE", compact
+    return None, cleaned
+
+async def process_and_send_report(update_or_msg, context: ContextTypes.DEFAULT_TYPE, user_id: int, kind: str, identifier: str):
+    record_key = identifier if kind == "VIN" else f"PLATE_{identifier}"
+    USER_ACTIVE_KEY[user_id] = record_key
+
+    specs, connector_events = run_all_connectors(kind, identifier)
+    upsert_vehicle(record_key, specs)
+
+    add_event(
+        record_key,
+        datetime.now().strftime("%Y-%m-%d"),
+        f"Consulta ({kind})",
+        None,
+        "Bot Telegram",
+        f"Identificador consultado: {identifier}",
+        reliability="alta"
+    )
+    for ev in connector_events:
+        add_event(
+            record_key,
+            ev.get("date", datetime.now().strftime("%Y-%m-%d")),
+            ev.get("type", "Registo"),
+            ev.get("mileage"),
+            ev.get("source", "Fonte Externa"),
+            ev.get("details", ""),
+            reliability=ev.get("reliability", "media")
+        )
+
+    vehicle, events = get_vehicle_data(record_key)
+    alerts, questions, risk_level = analyze_full(events)
+
+    os.makedirs("reports", exist_ok=True)
+    safe_name = re.sub(r"[^A-Z0-9_-]", "_", record_key)
+    pdf_path = os.path.join("reports", f"Relatorio_{safe_name}.pdf")
+    generate_pdf_report(vehicle, events, alerts, questions, risk_level, pdf_path)
+
+    summary_lines = [f"*Relatorio: `{identifier}`* (Risco: *{risk_level}*)"]
+    for a in alerts[:3]:
+        summary_lines.append(f"• {a}")
+
+    await update_or_msg.reply_text("\n".join(summary_lines), parse_mode="Markdown")
+    await update_or_msg.reply_document(document=open(pdf_path, "rb"), filename=f"Relatorio_{safe_name}.pdf")
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    args = context.args
+
+    if args and args[0] == INVITE_CODE:
+        grant_access(user.id, label=user.username or user.first_name or "Convidado")
+        await update.message.reply_text(
+            "Acesso de teste ativado.\n\n"
+            "Manda apenas um **VIN** ou uma **matricula** (por texto ou foto) e recebes o relatorio.",
+            parse_mode="Markdown"
+        )
+        return
+
+    if not is_user_allowed(user.id, OWNER_ID):
+        await update.message.reply_text("Bot privado.")
+        return
+
+    await update.message.reply_text(
+        f"Pronto. O teu ID e `{user.id}`.\n\n"
+        "Manda um **VIN** ou **matricula** (texto ou foto) para gerar o relatorio.\n"
+        "Usa `/convite` para gerar o link privado de teste para o teu amigo.",
+        parse_mode="Markdown"
+    )
+
+async def invite_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != OWNER_ID:
+        return
+    bot_username = (await context.bot.get_me()).username
+    link = f"https://t.me/{bot_username}?start={INVITE_CODE}"
+    await update.message.reply_text(f"Link privado para o teu amigo:\n{link}")
+
+async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not is_user_allowed(user.id, OWNER_ID):
+        return
+
+    kind, identifier = normalize_identifier(update.message.text or "")
+    if not kind:
+        await update.message.reply_text("Envia um **VIN** (17 caracteres) ou uma **matricula** valida.", parse_mode="Markdown")
+        return
+
+    await update.message.reply_text(f"A analisar `{identifier}`...", parse_mode="Markdown")
+    await process_and_send_report(update.message, context, user.id, kind, identifier)
+
+async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not is_user_allowed(user.id, OWNER_ID) or not update.message.photo:
+        return
+
+    await update.message.reply_text("A ler matricula ou VIN na foto...")
+    os.makedirs("downloads", exist_ok=True)
+    photo_file = await update.message.photo[-1].get_file()
+    img_path = os.path.join("downloads", f"photo_{user.id}_{photo_file.file_unique_id}.jpg")
+    await photo_file.download_to_drive(img_path)
+
+    kind, identifier, confidence, note = extract_vehicle_id_vision(img_path)
+
+    if not kind or not identifier:
+        await update.message.reply_text(
+            f"Nao consegui ler um VIN ou matricula com clareza ({note}).\n"
+            "Envia o codigo por texto ou tenta outra foto.",
+        )
+        return
+
+    # Se confianca for baixa ou media, pede confirmacao em 1 toque
+    if confidence != "alta":
+        token = f"{user.id}_{photo_file.file_unique_id[:8]}"
+        PENDING_CONFIRMATIONS[token] = (kind, identifier)
+        keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton(f"Confirmar {identifier}", callback_data=f"ok:{token}"),
+            InlineKeyboardButton("Enviar por texto", callback_data=f"no:{token}"),
+        ]])
+        await update.message.reply_text(
+            f"Leitura ({confidence}): `{identifier}` ({kind}). Confirmas?",
+            reply_markup=keyboard,
+            parse_mode="Markdown"
+        )
+        return
+
+    await update.message.reply_text(f"Detetado `{identifier}` ({kind}). A gerar relatorio...", parse_mode="Markdown")
+    await process_and_send_report(update.message, context, user.id, kind, identifier)
+
+async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    user_id = query.from_user.id
+    if not is_user_allowed(user_id, OWNER_ID):
+        return
+
+    action, token = query.data.split(":", 1)
+    pending = PENDING_CONFIRMATIONS.pop(token, None)
+    if not pending:
+        await query.edit_message_text("Pedido expirado. Envia a foto ou texto novamente.")
+        return
+
+    if action == "no":
+        await query.edit_message_text("Sem problema. Envia o VIN ou matricula por texto.")
+        return
+
+    kind, identifier = pending
+    await query.edit_message_text(f"Confirmado `{identifier}`. A gerar relatorio...", parse_mode="Markdown")
+    await process_and_send_report(query.message, context, user_id, kind, identifier)
+
+async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    if not is_user_allowed(user.id, OWNER_ID):
+        return
+
+    record_key = USER_ACTIVE_KEY.get(user.id)
+    if not record_key:
+        await update.message.reply_text("Envia primeiro um VIN ou matricula para associar este PDF.")
+        return
+
+    doc = update.message.document
+    os.makedirs("downloads", exist_ok=True)
+    local_path = os.path.join("downloads", doc.file_name)
+    tg_file = await context.bot.get_file(doc.file_id)
+    await tg_file.download_to_drive(local_path)
+
+    extracted = parse_pdf_document(local_path)
+    for ev in extracted:
+        add_event(
+            record_key,
+            ev["date"],
+            ev["type"],
+            ev["mileage"],
+            doc.file_name,
+            ev["details"],
+            reliability="alta"
+        )
+
+    await update.message.reply_text(
+        f"Adicionados {len(extracted)} registos do PDF a `{record_key}`. A atualizar relatorio...",
+        parse_mode="Markdown"
+    )
+    kind = "VIN" if not record_key.startswith("PLATE_") else "PLATE"
+    identifier = record_key if kind == "VIN" else record_key.replace("PLATE_", "", 1)
+    await process_and_send_report(update.message, context, user.id, kind, identifier)
+
+def main():
+    init_db()
+    app = Application.builder().token(TELEGRAM_TOKEN).build()
+
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("convite", invite_cmd))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
+    app.add_handler(MessageHandler(filters.Document.PDF, handle_pdf))
+    app.add_handler(CallbackQueryHandler(handle_callback))
+
+    print("Bot completo a correr...")
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
