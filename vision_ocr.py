@@ -6,6 +6,7 @@ import re
 import requests
 from PIL import Image, ImageOps
 
+
 def _prepare_image_b64(image_path: str) -> str:
     img = Image.open(image_path)
     img = ImageOps.exif_transpose(img)
@@ -16,11 +17,8 @@ def _prepare_image_b64(image_path: str) -> str:
     img.convert("RGB").save(buf, format="JPEG", quality=85)
     return base64.b64encode(buf.getvalue()).decode("utf-8")
 
+
 def extract_vehicle_id_vision(image_path: str):
-    """
-    Usa Gemini API (se GEMINI_API_KEY estiver definida) para ler VIN ou matricula.
-    Retorna: (kind, value, confidence, raw_summary)
-    """
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None, None, "baixa", "GEMINI_API_KEY nao configurada."
@@ -35,12 +33,14 @@ def extract_vehicle_id_vision(image_path: str):
     )
 
     payload = {
-        "contents": [{
-            "parts": [
-                {"text": prompt},
-                {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}}
-            ]
-        }]
+        "contents": [
+            {
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": img_b64}},
+                ]
+            }
+        ]
     }
 
     try:
