@@ -1,13 +1,15 @@
-import sqlite3
 import json
+import sqlite3
 from datetime import datetime, timedelta
 
 DB_NAME = "car_reports.db"
 
+
 def init_db():
     conn = sqlite3.connect(DB_NAME)
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
         CREATE TABLE IF NOT EXISTS vehicles (
             vin TEXT PRIMARY KEY,
             make TEXT,
@@ -18,8 +20,10 @@ def init_db():
             raw_specs TEXT,
             updated_at TEXT
         )
-    """)
-    c.execute("""
+    """
+    )
+    c.execute(
+        """
         CREATE TABLE IF NOT EXISTS events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             vin TEXT,
@@ -31,23 +35,29 @@ def init_db():
             details TEXT,
             FOREIGN KEY(vin) REFERENCES vehicles(vin)
         )
-    """)
-    c.execute("""
+    """
+    )
+    c.execute(
+        """
         CREATE TABLE IF NOT EXISTS allowed_users (
             user_id INTEGER PRIMARY KEY,
             label TEXT,
             added_at TEXT
         )
-    """)
-    c.execute("""
+    """
+    )
+    c.execute(
+        """
         CREATE TABLE IF NOT EXISTS query_cache (
             cache_key TEXT PRIMARY KEY,
             payload_json TEXT,
             created_at TEXT
         )
-    """)
+    """
+    )
     conn.commit()
     conn.close()
+
 
 def is_user_allowed(user_id, owner_id):
     if user_id == owner_id:
@@ -59,15 +69,20 @@ def is_user_allowed(user_id, owner_id):
     conn.close()
     return row is not None
 
+
 def grant_access(user_id, label="Convidado"):
     conn = sqlite3.connect(DB_NAME)
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
         INSERT OR IGNORE INTO allowed_users (user_id, label, added_at)
         VALUES (?, ?, ?)
-    """, (user_id, label, datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+    """,
+        (user_id, label, datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+    )
     conn.commit()
     conn.close()
+
 
 def get_cached_response(cache_key, max_age_hours=24):
     conn = sqlite3.connect(DB_NAME)
@@ -85,23 +100,29 @@ def get_cached_response(cache_key, max_age_hours=24):
         pass
     return None
 
+
 def set_cached_response(cache_key, payload):
     conn = sqlite3.connect(DB_NAME)
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
         INSERT INTO query_cache (cache_key, payload_json, created_at)
         VALUES (?, ?, ?)
         ON CONFLICT(cache_key) DO UPDATE SET
             payload_json=excluded.payload_json,
             created_at=excluded.created_at
-    """, (cache_key, json.dumps(payload), datetime.now().isoformat()))
+    """,
+        (cache_key, json.dumps(payload), datetime.now().isoformat()),
+    )
     conn.commit()
     conn.close()
+
 
 def upsert_vehicle(vin, specs):
     conn = sqlite3.connect(DB_NAME)
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
         INSERT INTO vehicles (vin, make, model, year, engine, country, raw_specs, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(vin) DO UPDATE SET
@@ -112,33 +133,43 @@ def upsert_vehicle(vin, specs):
             country=excluded.country,
             raw_specs=excluded.raw_specs,
             updated_at=excluded.updated_at
-    """, (
-        vin,
-        specs.get("make", "N/D"),
-        specs.get("model", "N/D"),
-        specs.get("year", "N/D"),
-        specs.get("engine", "N/D"),
-        specs.get("country", "N/D"),
-        json.dumps(specs),
-        datetime.now().isoformat()
-    ))
+    """,
+        (
+            vin,
+            specs.get("make", "N/D"),
+            specs.get("model", "N/D"),
+            specs.get("year", "N/D"),
+            specs.get("engine", "N/D"),
+            specs.get("country", "N/D"),
+            json.dumps(specs),
+            datetime.now().isoformat(),
+        ),
+    )
     conn.commit()
     conn.close()
+
 
 def add_event(vin, event_date, event_type, mileage, source, details, reliability="media"):
     conn = sqlite3.connect(DB_NAME)
     c = conn.cursor()
-    c.execute("""
+    c.execute(
+        """
         SELECT id FROM events
         WHERE vin=? AND event_date=? AND event_type=? AND source=? AND details=?
-    """, (vin, event_date, event_type, source, details))
+    """,
+        (vin, event_date, event_type, source, details),
+    )
     if not c.fetchone():
-        c.execute("""
+        c.execute(
+            """
             INSERT INTO events (vin, event_date, event_type, mileage, source, reliability, details)
             VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (vin, event_date, event_type, mileage, source, reliability, details))
+        """,
+            (vin, event_date, event_type, mileage, source, reliability, details),
+        )
     conn.commit()
     conn.close()
+
 
 def get_vehicle_data(vin):
     conn = sqlite3.connect(DB_NAME)
