@@ -1,3 +1,4 @@
+cat <<'EOF' > analyzer.py
 import base64
 import json
 import os
@@ -211,5 +212,4 @@ def transcribe_and_summarize_image(image_bytes: bytes, mime_type: str = "image/j
         ],
         max_tokens=1100,
     )
-
-
+EOF
