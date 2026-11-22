@@ -21,7 +21,13 @@ from database import (
 )
 from connectors import run_all_connectors
 from vision_ocr import extract_vehicle_id_vision
-from analyzer import parse_pdf_document, analyze_full
+from analyzer import (
+    parse_pdf_document,
+    analyze_full,
+    generate_gemini_vehicle_brief,
+    transcribe_and_summarize_image,
+    transcribe_and_summarize_text,
+)
 from message_formatter import build_chat_report_messages
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "COLOCA_AQUI_O_TEU_TOKEN")
@@ -35,11 +41,12 @@ PT_PLATE_REGEX = re.compile(
 )
 
 USER_ACTIVE_KEY = {}
+USER_EXTRA_CONTEXT = {}
 PENDING_CONFIRMATIONS = {}
 
 
 def normalize_identifier(text: str):
-    cleaned = text.strip().upper()
+    cleaned = (text or "").strip().upper()
     if VIN_REGEX.match(cleaned):
         return "VIN", cleaned
 
@@ -58,6 +65,19 @@ def normalize_identifier(text: str):
 async def send_chunks(target_msg, chunks: list):
     for chunk in chunks:
         await target_msg.reply_text(chunk, parse_mode="HTML")
+
+
+def _append_context(user_id: int, record_key: str, text: str):
+    if not text:
+        return
+    key = f"{user_id}:{record_key or 'GENERAL'}"
+    prev = USER_EXTRA_CONTEXT.get(key, "")
+    USER_EXTRA_CONTEXT[key] = (prev + "\n" + text.strip())[-3500:]
+
+
+def _get_context(user_id: int, record_key: str) -> str:
+    key = f"{user_id}:{record_key or 'GENERAL'}"
+    return USER_EXTRA_CONTEXT.get(key, "")
 
 
 async def process_and_send_report(
@@ -81,7 +101,7 @@ async def process_and_send_report(
     for ev in connector_events:
         add_event(
             record_key,
-            ev.get("date", datetime.now().strftime("%Y-%m-%d")),
+            ev.get("date") or ev.get("event_date") or datetime.now().strftime("%Y-%m-%d"),
             ev.get("type", "Registo"),
             ev.get("mileage"),
             ev.get("source", "Fonte Gratuita"),
@@ -102,6 +122,17 @@ async def process_and_send_report(
     )
     await send_chunks(target_msg, chunks)
 
+    extra_ctx = _get_context(user_id, record_key)
+    brief = generate_gemini_vehicle_brief(
+        identifier=identifier,
+        specs=vehicle or specs,
+        events=events,
+        alerts=alerts,
+        extra_context=extra_ctx,
+    )
+    if brief:
+        await target_msg.reply_text(f"Análise & Pontos Cruciais:\n\n{brief[:3800]}")
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
@@ -111,20 +142,21 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         grant_access(user.id, label=user.username or user.first_name or "Convidado")
         await update.message.reply_text(
             "Acesso de teste ativado.\n\n"
-            "Envia apenas um VIN (17 caracteres) ou uma matricula (por texto ou foto) e recebes o relatorio aqui no chat."
+            "Envia um VIN ou matrícula (texto ou foto), PDFs/fotos de documentos ou o texto de um anúncio."
         )
         return
 
     if not is_user_allowed(user.id, OWNER_ID):
         await update.message.reply_text(
-            f"Bot privado. Se fores o dono, configura OWNER_ID={user.id} nas variaveis de ambiente."
+            f"Bot privado. Se fores o dono, configura OWNER_ID={user.id} nas variáveis de ambiente."
         )
         return
 
     await update.message.reply_text(
-        f"Pronto. O teu ID e {user.id}.\n\n"
-        "Envia um VIN ou matricula (texto ou foto) para receberes o relatorio no chat.\n"
-        "Usa /convite para gerar o link privado de teste para o teu amigo."
+        f"Pronto. O teu ID é {user.id}.\n\n"
+        "• Envia VIN ou matrícula (texto ou foto) para relatório + pontos cruciais.\n"
+        "• Cola texto de anúncios/notas ou envia PDFs/fotos de documentos para transcrever e resumir.\n"
+        "• Usa /convite para gerar o link privado de teste."
     )
 
 
@@ -141,13 +173,26 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_user_allowed(user.id, OWNER_ID):
         return
 
-    kind, identifier = normalize_identifier(update.message.text or "")
-    if not kind:
-        await update.message.reply_text("Envia um VIN (17 caracteres) ou uma matricula valida.")
+    raw_text = (update.message.text or "").strip()
+    kind, identifier = normalize_identifier(raw_text)
+
+    if kind:
+        await update.message.reply_text(f"A verificar {identifier}...")
+        await process_and_send_report(update.message, context, user.id, kind, identifier)
         return
 
-    await update.message.reply_text(f"A verificar {identifier}...")
-    await process_and_send_report(update.message, context, user.id, kind, identifier)
+    # Se não for VIN nem matrícula, mas tiver contexto suficiente (ex.: anúncio, motor, km, notas)
+    if len(raw_text) >= 12:
+        active_key = USER_ACTIVE_KEY.get(user.id)
+        _append_context(user.id, active_key, raw_text)
+        summary = transcribe_and_summarize_text(raw_text, mode="anúncio/nota de veículo")
+        if summary:
+            await update.message.reply_text(summary[:3800])
+        else:
+            await update.message.reply_text("Nota guardada em contexto. Envia um VIN ou matrícula para cruzar.")
+        return
+
+    await update.message.reply_text("Envia um VIN (17 caracteres), matrícula, texto de anúncio/nota, foto ou PDF.")
 
 
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -155,7 +200,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not is_user_allowed(user.id, OWNER_ID) or not update.message.photo:
         return
 
-    await update.message.reply_text("A ler matricula ou VIN na foto...")
+    await update.message.reply_text("A analisar a imagem...")
     os.makedirs("downloads", exist_ok=True)
     photo_file = await update.message.photo[-1].get_file()
     img_path = os.path.join("downloads", f"photo_{user.id}_{photo_file.file_unique_id}.jpg")
@@ -163,32 +208,52 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     kind, identifier, confidence, note = extract_vehicle_id_vision(img_path)
 
-    if not kind or not identifier:
-        await update.message.reply_text(
-            f"Nao consegui ler um VIN ou matricula com clareza ({note}).\n"
-            "Envia o codigo por texto ou tenta outra foto."
-        )
+    if kind and identifier and confidence == "alta":
+        try:
+            os.remove(img_path)
+        except Exception:
+            pass
+        await update.message.reply_text(f"Detetado {identifier} ({kind}). A gerar relatório...")
+        await process_and_send_report(update.message, context, user.id, kind, identifier)
         return
 
-    if confidence != "alta":
+    if kind and identifier:
         token = f"{user.id}_{photo_file.file_unique_id[:8]}"
         PENDING_CONFIRMATIONS[token] = (kind, identifier)
         keyboard = InlineKeyboardMarkup(
             [
                 [
                     InlineKeyboardButton(f"Confirmar {identifier}", callback_data=f"ok:{token}"),
-                    InlineKeyboardButton("Enviar por texto", callback_data=f"no:{token}"),
+                    InlineKeyboardButton("Transcrever documento/foto", callback_data=f"doc:{token}"),
                 ]
             ]
         )
         await update.message.reply_text(
-            f"Leitura ({confidence}): {identifier} ({kind}). Confirmas?",
+            f"Possível leitura ({confidence}): {identifier} ({kind}). O que queres fazer?",
             reply_markup=keyboard,
         )
         return
 
-    await update.message.reply_text(f"Detetado {identifier} ({kind}). A gerar relatorio...")
-    await process_and_send_report(update.message, context, user.id, kind, identifier)
+    # Caso não seja matrícula/VIN claro: transcreve e resume o documento/foto com Gemini
+    try:
+        with open(img_path, "rb") as f:
+            img_bytes = f.read()
+    finally:
+        try:
+            os.remove(img_path)
+        except Exception:
+            pass
+
+    caption = (update.message.caption or "").strip()
+    doc_summary = transcribe_and_summarize_image(img_bytes, mime_type="image/jpeg", caption=caption)
+    active_key = USER_ACTIVE_KEY.get(user.id)
+    if doc_summary:
+        _append_context(user.id, active_key, doc_summary)
+        await update.message.reply_text(doc_summary[:3800])
+    else:
+        await update.message.reply_text(
+            f"Não consegui ler VIN/matrícula ({note}) nem resumir a imagem. Tenta uma foto mais nítida."
+        )
 
 
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -204,12 +269,12 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("Pedido expirado. Envia a foto ou texto novamente.")
         return
 
-    if action == "no":
-        await query.edit_message_text("Sem problema. Envia o VIN ou matricula por texto.")
+    if action == "doc":
+        await query.edit_message_text("Sem problema. Envia o VIN ou matrícula por texto, ou outra foto nítida.")
         return
 
     kind, identifier = pending
-    await query.edit_message_text(f"Confirmado {identifier}. A gerar relatorio...")
+    await query.edit_message_text(f"Confirmado {identifier}. A gerar relatório...")
     await process_and_send_report(query.message, context, user_id, kind, identifier)
 
 
@@ -220,28 +285,46 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     record_key = USER_ACTIVE_KEY.get(user.id)
     if not record_key:
-        await update.message.reply_text("Envia primeiro um VIN ou matricula para associar este documento.")
+        await update.message.reply_text("Envia primeiro um VIN ou matrícula para associar este PDF.")
         return
 
     doc = update.message.document
+    safe_name = os.path.basename(doc.file_name or "documento.pdf")
     os.makedirs("downloads", exist_ok=True)
-    local_path = os.path.join("downloads", doc.file_name)
+    local_path = os.path.join("downloads", f"{user.id}_{safe_name}")
     tg_file = await context.bot.get_file(doc.file_id)
     await tg_file.download_to_drive(local_path)
 
-    extracted = parse_pdf_document(local_path)
+    try:
+        parsed = parse_pdf_document(local_path)
+        if isinstance(parsed, tuple):
+            extracted, full_text = parsed
+        else:
+            extracted, full_text = parsed, ""
+    finally:
+        try:
+            os.remove(local_path)
+        except Exception:
+            pass
+
     for ev in extracted:
         add_event(
             record_key,
-            ev["date"],
-            ev["type"],
-            ev["mileage"],
-            doc.file_name,
-            ev["details"],
+            ev.get("date") or ev.get("event_date") or datetime.now().strftime("%Y-%m-%d"),
+            ev.get("type", "Registo PDF"),
+            ev.get("mileage"),
+            safe_name,
+            ev.get("details", ""),
             reliability="alta",
         )
 
-    await update.message.reply_text(f"Adicionados {len(extracted)} registos a {record_key}. A atualizar relatorio...")
+    if full_text:
+        pdf_summary = transcribe_and_summarize_text(full_text, mode=f"PDF ({safe_name})")
+        if pdf_summary:
+            _append_context(user.id, record_key, pdf_summary)
+            await update.message.reply_text(pdf_summary[:3800])
+
+    await update.message.reply_text(f"Adicionados {len(extracted)} registos a {record_key}. A atualizar relatório...")
     kind = "VIN" if not record_key.startswith("PLATE_") else "PLATE"
     identifier = record_key if kind == "VIN" else record_key.replace("PLATE_", "", 1)
     await process_and_send_report(update.message, context, user.id, kind, identifier)
@@ -260,7 +343,7 @@ def main():
     app.add_handler(MessageHandler(filters.Document.PDF, handle_pdf))
     app.add_handler(CallbackQueryHandler(handle_callback))
 
-    print("Bot (modo chat, fontes gratuitas) a correr...")
+    print("Bot (modo chat, fontes gratuitas + Gemini) a correr...")
     app.run_polling()
 
 
