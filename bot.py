@@ -1,3 +1,4 @@
+cat <<'EOF' > bot.py
 import os
 import re
 from datetime import datetime
@@ -181,7 +182,6 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await process_and_send_report(update.message, context, user.id, kind, identifier)
         return
 
-    # Se não for VIN nem matrícula, mas tiver contexto suficiente (ex.: anúncio, motor, km, notas)
     if len(raw_text) >= 12:
         active_key = USER_ACTIVE_KEY.get(user.id)
         _append_context(user.id, active_key, raw_text)
@@ -234,7 +234,6 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # Caso não seja matrícula/VIN claro: transcreve e resume o documento/foto com Gemini
     try:
         with open(img_path, "rb") as f:
             img_bytes = f.read()
@@ -349,3 +348,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+EOF
