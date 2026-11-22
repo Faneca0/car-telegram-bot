@@ -131,3 +131,50 @@ def analyze_full(events):
         risk_level = "BAIXO"
 
     return alerts, questions[:5], risk_level
+    
+    import json
+import os
+import requests
+
+
+def generate_gemini_vehicle_brief(identifier: str, specs: dict, events: list, alerts: list, extra_context: str = ""):
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        return None
+
+    payload_data = {
+        "identifier": identifier,
+        "specs": specs,
+        "events": events[:15],
+        "alerts": alerts[:10],
+        "extra_context": (extra_context or "")[:2500],
+    }
+
+    prompt = (
+        "És um especialista técnico automóvel pragmático em Portugal e na Europa. "
+        "Com base nos dados abaixo (mesmo quando a matrícula ou VIN tiver dados parciais), responde em português de Portugal, "
+        "de forma direta, estruturada e útil para alguém que quer avaliar o veículo e não perder dinheiro:\n"
+        "1. **Resumo / Transcrição**: resume o que está identificado ou transcrito até agora.\n"
+        "2. **Pontos cruciais a vigiar**: se a marca/modelo/motor/ano ou tipo de carro estiver identificado (ou inferido), lista os "
+        "problemas crónicos/frequentes típicos dessa família/motorização/época (mecânica, eletrónica, desgaste, importação/KM); "
+        "se ainda só houver matrícula/faixa de ano, indica o que vigiar nessa faixa etária e pede marca/modelo/motor ou documento/foto para afinar.\n"
+        "3. **O que exigir / testar já**: 3 a 4 verificações concretas (IPO, faturas, diagnóstico, prova de KM).\n\n"
+        f"DADOS:\n{json.dumps(payload_data, ensure_ascii=False)}"
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
+    body = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 900},
+    }
+
+    try:
+        resp = requests.post(url, json=body, timeout=20)
+        resp.raise_for_status()
+        candidates = resp.json().get("candidates") or []
+        parts = (((candidates[0] or {}).get("content") or {}).get("parts")) or []
+        text = "\n".join((p.get("text") or "").strip() for p in parts if p.get("text")).strip()
+        return text or None
+    except Exception:
+        return None
+
