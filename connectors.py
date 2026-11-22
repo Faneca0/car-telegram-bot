@@ -1,3 +1,4 @@
+cat <<'EOF' > connectors.py
 import re
 from datetime import datetime
 import requests
@@ -334,3 +335,4 @@ def run_all_connectors(kind: str, identifier: str):
     all_events.extend(recalls_res.get("events", []))
 
     return merged_specs, all_events
+EOF
