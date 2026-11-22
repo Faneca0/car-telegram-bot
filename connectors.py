@@ -40,18 +40,51 @@ WMI_PREFIXES = {
     "SAL": ("Land Rover", "Reino Unido"),
 }
 
+TRANSLITERATION = {
+    "A": 1, "B": 2, "C": 3, "D": 4, "E": 5, "F": 6, "G": 7, "H": 8,
+    "J": 1, "K": 2, "L": 3, "M": 4, "N": 5, "P": 7, "R": 9,
+    "S": 2, "T": 3, "U": 4, "V": 5, "W": 6, "X": 7, "Y": 8, "Z": 9,
+}
+VIN_WEIGHTS = [8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2]
+
+
+def validate_vin_structure(vin: str):
+    clean = re.sub(r"[^A-Z0-9]", "", (vin or "").upper())
+    if len(clean) != 17:
+        return {"valid_length": False, "forbidden_chars": False, "check_digit_match": None}
+
+    forbidden = bool(re.search(r"[IOQ]", clean))
+    total = 0
+    for idx, ch in enumerate(clean):
+        if ch.isdigit():
+            val = int(ch)
+        elif ch in TRANSLITERATION:
+            val = TRANSLITERATION[ch]
+        else:
+            return {"valid_length": True, "forbidden_chars": True, "check_digit_match": None}
+        total += val * VIN_WEIGHTS[idx]
+
+    rem = total % 11
+    expected = "X" if rem == 10 else str(rem)
+    return {
+        "valid_length": True,
+        "forbidden_chars": forbidden,
+        "check_digit_match": (clean[8] == expected),
+        "expected_check_digit": expected,
+    }
+
 
 def detect_pt_plate_format(plate: str):
     clean = re.sub(r"[^A-Z0-9]", "", (plate or "").upper())
     if re.fullmatch(r"[A-Z]{2}\d{2}[A-Z]{2}", clean):
-        return ("AA-00-AA", "Março 2020 – Atualidade (série atual PT)", "baixa")
+        return ("AA-00-AA", "Março 2020 – Atualidade (série atual PT)")
     if re.fullmatch(r"\d{2}[A-Z]{2}\d{2}", clean):
-        return ("00-AA-00", "2005 – início de 2020 (aprox.)", "media")
+        return ("00-AA-00", "2005 – início de 2020 (aprox.)")
     if re.fullmatch(r"\d{2}\d{2}[A-Z]{2}", clean):
-        return ("00-00-AA", "1992 – 2005 (aprox.)", "media")
+        return ("00-00-AA", "1992 – 2005 (aprox.)")
     if re.fullmatch(r"[A-Z]{2}\d{2}\d{2}", clean):
-        return ("AA-00-00", "1987 – 1992 (aprox.)", "alta")
-    return ("Formato PT não padrão / estrangeiro", "Data/origem a confirmar", "media")
+        return ("AA-00-00", "1987 – 1992 (aprox.)")
+    return ("Formato PT não padrão / estrangeiro", "Data/origem a confirmar")
 
 
 def decode_wmi(vin: str):
@@ -81,7 +114,7 @@ class PtPlateConnector(BaseConnector):
         if kind != "PLATE":
             return {"specs": {}, "events": []}
 
-        fmt, period, risk_hint = detect_pt_plate_format(identifier)
+        fmt, period = detect_pt_plate_format(identifier)
         today = datetime.now().strftime("%Y-%m-%d")
         return {
             "specs": {
@@ -92,43 +125,73 @@ class PtPlateConnector(BaseConnector):
             "events": [
                 {
                     "date": today,
+                    "event_date": today,
                     "type": "Formato Matrícula PT",
                     "mileage": None,
                     "source": self.name,
                     "reliability": self.reliability,
-                    "details": f"Formato {fmt} -> faixa estimada: {period}. Confirmar se o ano real/importação é coerente com a matrícula.",
+                    "details": f"Formato {fmt} -> faixa estimada: {period}. Confirmar coerência com ano real e eventual importação.",
                 }
             ],
         }
 
 
 class VinWmiConnector(BaseConnector):
-    name = "Decodificador WMI (VIN)"
+    name = "Decodificador WMI & Estrutura VIN"
     reliability = "alta"
 
     def collect(self, kind: str, identifier: str):
         if kind != "VIN":
             return {"specs": {}, "events": []}
 
-        info = decode_wmi(identifier)
-        if not info:
-            return {"specs": {}, "events": []}
-
-        make, origin = info
         today = datetime.now().strftime("%Y-%m-%d")
-        return {
-            "specs": {"make": make, "country": origin},
-            "events": [
+        specs = {}
+        events = []
+
+        wmi = decode_wmi(identifier)
+        if wmi:
+            make, origin = wmi
+            specs["make"] = make
+            specs["country"] = origin
+            events.append(
                 {
                     "date": today,
+                    "event_date": today,
                     "type": "Identificação WMI",
                     "mileage": None,
                     "source": self.name,
                     "reliability": self.reliability,
                     "details": f"Prefixo VIN aponta para fabricante: {make} | Origem/região: {origin}.",
                 }
-            ],
-        }
+            )
+
+        vin_check = validate_vin_structure(identifier)
+        if vin_check.get("forbidden_chars"):
+            events.append(
+                {
+                    "date": today,
+                    "event_date": today,
+                    "type": "Alerta Estrutura VIN",
+                    "mileage": None,
+                    "source": self.name,
+                    "reliability": "alta",
+                    "details": "VIN contém caracteres I, O ou Q (inválidos na norma ISO 3779) — verificar erro de leitura/OCR ou digitação.",
+                }
+            )
+        elif vin_check.get("check_digit_match") is False:
+            events.append(
+                {
+                    "date": today,
+                    "event_date": today,
+                    "type": "Aviso Dígito Controlo VIN",
+                    "mileage": None,
+                    "source": self.name,
+                    "reliability": "media",
+                    "details": f"9.º dígito do VIN não bate com o check-digit ISO (esperado '{vin_check.get('expected_check_digit')}'); comum em VINs europeus sem check-digit padrão, mas convém confirmar no chassi.",
+                }
+            )
+
+        return {"specs": specs, "events": events}
 
 
 class NhtsaVinConnector(BaseConnector):
@@ -165,9 +228,11 @@ class NhtsaVinConnector(BaseConnector):
             events = []
             summary_bits = [x for x in [specs["make"], specs["model"], specs["year"], specs["engine"]] if x and x != "N/D"]
             if summary_bits:
+                today = datetime.now().strftime("%Y-%m-%d")
                 events.append(
                     {
-                        "date": datetime.now().strftime("%Y-%m-%d"),
+                        "date": today,
+                        "event_date": today,
                         "type": "Especificação VIN",
                         "mileage": None,
                         "source": self.name,
@@ -180,11 +245,13 @@ class NhtsaVinConnector(BaseConnector):
             set_cached_response(cache_key, result)
             return result
         except Exception as e:
+            today = datetime.now().strftime("%Y-%m-%d")
             return {
                 "specs": {},
                 "events": [
                     {
-                        "date": datetime.now().strftime("%Y-%m-%d"),
+                        "date": today,
+                        "event_date": today,
                         "type": "Aviso Fonte",
                         "mileage": None,
                         "source": self.name,
@@ -205,7 +272,7 @@ class NhtsaRecallsConnector(BaseConnector):
         model = specs.get("model", "")
         year = specs.get("year", "")
 
-        if kind != "VIN" or not make or not model or not year or make in ("N/D", "Desconhecida", "A verificar"):
+        if kind != "VIN" or not make or not model or not year or make in ("N/D", "Desconhecida", "A confirmar"):
             return {"specs": {}, "events": []}
 
         cache_key = f"nhtsa_recalls:{make}:{model}:{year}"
@@ -230,6 +297,7 @@ class NhtsaRecallsConnector(BaseConnector):
                 events.append(
                     {
                         "date": rep_date,
+                        "event_date": rep_date,
                         "type": "Recall / Campanha",
                         "mileage": None,
                         "source": self.name,
@@ -255,13 +323,7 @@ def run_all_connectors(kind: str, identifier: str):
     }
     all_events = []
 
-    connectors = [
-        PtPlateConnector(),
-        VinWmiConnector(),
-        NhtsaVinConnector(),
-    ]
-
-    for conn in connectors:
+    for conn in [PtPlateConnector(), VinWmiConnector(), NhtsaVinConnector()]:
         res = conn.collect(kind, identifier)
         for k, v in res.get("specs", {}).items():
             if v and v not in ("N/D", "Desconhecida", "Desconhecido", "A confirmar"):
