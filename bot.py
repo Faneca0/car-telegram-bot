@@ -40,6 +40,11 @@ logger = logging.getLogger(__name__)
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
 OWNER_ID = int(os.getenv("OWNER_ID", "0"))
 INVITE_CODE = os.getenv("INVITE_CODE", "").strip()
+BOT_PASSWORD = os.getenv("BOT_PASSWORD", "")
+SESSION_TIMEOUT = 30 * 60
+LOGIN_WINDOW = 120
+LOGIN_MAX_ATTEMPTS = 5
+LOGIN_COOLDOWN = 15 * 60
 VIN_REGEX = re.compile(r"[A-HJ-NPR-Z0-9]{17}", re.ASCII)
 PT_PLATE_REGEX = re.compile(r"(?:[A-Z]{2}\d{2}[A-Z]{2}|\d{2}[A-Z]{2}\d{2}|\d{4}[A-Z]{2}|[A-Z]{2}\d{4})", re.ASCII)
 MAX_PDF = 20 * 1024 * 1024
@@ -77,10 +82,113 @@ def _private(update):
     return bool(update.effective_chat and update.effective_chat.type == "private" and update.effective_user)
 
 
-async def _allowed(update):
+async def _authorized(update):
     return _private(update) and OWNER_ID > 0 and bool(
         await _db(is_user_allowed, update.effective_user.id, OWNER_ID)
     )
+
+
+
+def _lock_session(context):
+    # Mantém os históricos persistentes e o limite de tentativas de login.
+    for key in ("auth_last_activity", "auth_wait_until", "active_vehicle",
+                "extra_context", "pending", "ai_opt_in"):
+        context.user_data.pop(key, None)
+
+
+def _session_active(context, now=None):
+    now = time.monotonic() if now is None else now
+    last = context.user_data.get("auth_last_activity")
+    if last is not None and 0 <= now - last < SESSION_TIMEOUT:
+        return True
+    if last is not None:
+        _lock_session(context)
+    return False
+
+
+async def _locked_reply(update, text="Sessão bloqueada. Usa /entrar para introduzir a palavra-passe."):
+    if update.callback_query:
+        await update.callback_query.answer(text, show_alert=True)
+    elif update.effective_message:
+        await _reply(update.effective_message, text)
+
+
+async def _allowed(update, context):
+    if not await _authorized(update):
+        if update.callback_query:
+            await update.callback_query.answer("Acesso não autorizado.", show_alert=True)
+        return False
+    now = time.monotonic()
+    if not _session_active(context, now):
+        await _locked_reply(update)
+        return False
+    context.user_data["auth_last_activity"] = now
+    return True
+
+
+async def login_cmd(update, context):
+    if not await _authorized(update):
+        return
+    if context.args:
+        # Evita aceitar a palavra-passe na própria linha do comando.
+        try:
+            await update.effective_message.delete()
+        except Exception:
+            pass
+        await _reply(update.effective_message, "Usa /entrar sem argumentos. Não coloques a palavra-passe no comando.")
+        return
+    now = time.monotonic()
+    if _session_active(context, now):
+        await _reply(update.effective_message, "A sessão já está desbloqueada. Usa /bloquear para a fechar.")
+        return
+    if now < context.user_data.get("auth_block_until", 0):
+        await _reply(update.effective_message, "Demasiadas tentativas. Aguarda até terminar o bloqueio de 15 minutos.")
+        return
+    context.user_data["auth_wait_until"] = now + LOGIN_WINDOW
+    await _reply(update.effective_message, "Envia a palavra-passe numa mensagem de texto nos próximos 2 minutos. O bot tentará apagar essa mensagem.")
+
+
+async def lock_cmd(update, context):
+    if not await _authorized(update):
+        return
+    _lock_session(context)
+    await _reply(update.effective_message, "Sessão bloqueada. Usa /entrar para voltar a aceder.")
+
+
+async def _login_text(update, context):
+    """Consome texto de login; nunca envia a palavra-passe a outros módulos."""
+    now = time.monotonic()
+    state = context.user_data
+    if now >= state.get("auth_wait_until", 0):
+        state.pop("auth_wait_until", None)
+        return False
+    msg = update.effective_message
+    supplied = msg.text or ""
+    try:
+        await msg.delete()
+    except Exception:
+        pass  # O Telegram pode impedir a eliminação; não é garantida.
+    if now < state.get("auth_block_until", 0):
+        state.pop("auth_wait_until", None)
+        await _reply(msg, "Demasiadas tentativas. Tenta novamente mais tarde.")
+        return True
+    if BOT_PASSWORD and hmac.compare_digest(supplied.encode("utf-8"), BOT_PASSWORD.encode("utf-8")):
+        _lock_session(context)
+        state.pop("auth_failures", None)
+        state.pop("auth_block_until", None)
+        state["auth_last_activity"] = time.monotonic()
+        await _reply(msg, "Sessão desbloqueada. Envia um VIN, matrícula, documento ou fotografia.\nO acesso expira após 30 minutos de inatividade.\nUsa /ia on se pretenderes ativar novamente a IA externa.")
+        return True
+    failures = state.get("auth_failures", 0) + 1
+    if failures >= LOGIN_MAX_ATTEMPTS:
+        state.pop("auth_failures", None)
+        state.pop("auth_wait_until", None)
+        state["auth_block_until"] = now + LOGIN_COOLDOWN
+        await _reply(msg, "Cinco tentativas incorretas. Acesso bloqueado durante 15 minutos.")
+    else:
+        state["auth_failures"] = failures
+        await _reply(msg, "Palavra-passe incorreta. Tenta novamente ou usa /entrar se o pedido expirar.")
+    return True
 
 
 def _split(text, limit=3800):
@@ -374,18 +482,22 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if OWNER_ID > 0 and context.args and _invite_valid() and hmac.compare_digest(context.args[0].encode(), INVITE_CODE.encode()):
         await _db(grant_access, user.id, label=user.username or user.first_name or "Convidado")
         await _reply(update.message, "Acesso de teste ativado.")
-    if not await _allowed(update):
+    if not await _authorized(update):
         await _reply(update.message, f"Bot privado. O teu ID Telegram é {user.id}. Contacta o administrador.")
+        return
+    if not await _allowed(update, context):
         return
     await _reply(update.message, "Envia um VIN ou uma matrícula portuguesa para consultar fontes externas e criar um relatório.\n"
         "Podes enviar PDFs, fotografias e anúncios. Os documentos não são considerados verificados automaticamente.\n\n"
         "/novo — limpar seleção e notas da sessão\n/relatorio — relatório local do veículo selecionado\n"
         "/ia — ativar ou desativar o envio para análise externa nesta sessão\n"
-        "/convite — link de acesso (proprietário).\n\nNão envies dados pessoais desnecessários.")
+        "/convite — link de acesso (proprietário).\n/entrar — desbloquear\n/bloquear — fechar sessão.\n\nNão envies dados pessoais desnecessários.")
 
 
 async def invite_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not _private(update) or OWNER_ID <= 0 or update.effective_user.id != OWNER_ID:
+        return
+    if not await _allowed(update, context):
         return
     if not _invite_valid():
         await _reply(update.message, "Configura INVITE_CODE com 16 a 64 caracteres aleatórios (letras, números, _ ou -).")
@@ -395,14 +507,14 @@ async def invite_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def new_cmd(update, context):
-    if await _allowed(update):
+    if await _allowed(update, context):
         for key in ("active_vehicle", "extra_context", "pending"):
             context.user_data.pop(key, None)
         await _reply(update.message, "Seleção e notas limpas. O histórico persistente não foi eliminado. Envia outro VIN ou matrícula.")
 
 
 async def report_cmd(update, context):
-    if await _allowed(update):
+    if await _allowed(update, context):
         selected = _active(context)
         if selected:
             await _report(update.message, context, *selected)
@@ -411,7 +523,7 @@ async def report_cmd(update, context):
 
 
 async def ai_cmd(update, context):
-    if not await _allowed(update):
+    if not await _allowed(update, context):
         return
     if not _external_enabled():
         context.user_data.pop("ai_opt_in", None)
@@ -432,7 +544,11 @@ async def ai_cmd(update, context):
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await _allowed(update):
+    if not await _authorized(update):
+        return
+    if not _session_active(context) and await _login_text(update, context):
+        return
+    if not await _allowed(update, context):
         return
     raw = (update.message.text or "").strip()
     kind, identifier = normalize_identifier(raw)
@@ -479,7 +595,7 @@ async def _photo_summary(msg, context, data, caption):
 
 
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await _allowed(update) or not update.message.photo:
+    if not await _allowed(update, context) or not update.message.photo:
         return
     msg = update.message
     if not _ai_allowed(context):
@@ -517,7 +633,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await _allowed(update):
+    if not await _allowed(update, context):
         return
     msg = update.message
     doc = msg.document
@@ -571,8 +687,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query:
         return
-    if not await _allowed(update):
-        await query.answer("Acesso não autorizado.", show_alert=True)
+    if not await _allowed(update, context):
         return
     await query.answer()
     match = re.fullmatch(r"(ok|doc|save|cancel):([A-Za-z0-9_-]{22})", query.data or "")
@@ -631,13 +746,15 @@ def main():
         raise SystemExit("Configura TELEGRAM_TOKEN nas variáveis de ambiente.")
     if OWNER_ID < 0:
         raise SystemExit("OWNER_ID inválido.")
+    if len(BOT_PASSWORD) < 12 or len(BOT_PASSWORD) > 128 or not BOT_PASSWORD.strip() or BOT_PASSWORD.startswith("/") or "\n" in BOT_PASSWORD or "\r" in BOT_PASSWORD or BOT_PASSWORD == INVITE_CODE:
+        raise SystemExit("Configura BOT_PASSWORD com 12 a 128 caracteres, numa só linha, diferente do código de convite e sem começar por /.")
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     for name in ("httpx", "httpcore", "telegram", "telegram.ext"):
         logging.getLogger(name).setLevel(logging.CRITICAL)
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("ia", ai_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))
@@ -653,4 +770,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    
