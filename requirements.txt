@@ -1,4 +1,6 @@
-python-telegram-bot==21.6
-requests==2.32.3
-pypdf==5.1.0
-Pillow==10.4.0
+python-telegram-bot>=22.8,<23
+requests>=2.34.2,<3
+pypdf>=6.21.3,<7
+Pillow>=12.3,<13
+PyMuPDF>=1.26.7,<2
+pytesseract>=0.3.13,<1
