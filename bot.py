@@ -34,6 +34,7 @@ from analyzer import (
     AnalyzerError, parse_pdf_detailed, analyze_detailed,
 )
 from message_formatter import build_chat_report_messages
+from automatic_report import PROFILE, parse_profile, build_auto_report
 from investigation import rdw_lookup, rdw_report, portal_report, normalize_country, search_links, ownership_cost
 
 logger = logging.getLogger(__name__)
@@ -177,7 +178,7 @@ async def _login_text(update, context):
         state.pop("auth_failures", None)
         state.pop("auth_block_until", None)
         state["auth_last_activity"] = time.monotonic()
-        await _reply(msg, "Sessão desbloqueada. Envia um VIN, matrícula, documento ou fotografia.\nO acesso expira após 30 minutos de inatividade.\nUsa /ia on se pretenderes ativar novamente a IA externa.")
+        await _reply(msg, "Sessão desbloqueada. Envia um VIN, matrícula, documento ou fotografia.\nO acesso expira após 30 minutos de inatividade.\nIA local ativa por defeito; /ia off desativa-a nesta sessão.")
         return True
     failures = state.get("auth_failures", 0) + 1
     if failures >= LOGIN_MAX_ATTEMPTS:
@@ -245,7 +246,7 @@ def _external_enabled():
 
 
 def _ai_allowed(context):
-    return _external_enabled() and context.user_data.get("ai_opt_in", False) is True
+    return _external_enabled() and context.user_data.get("ai_opt_in", True) is True
 
 
 def _append_context(context, text):
@@ -431,53 +432,28 @@ async def _report(msg, context, kind, identifier, key):
     all_events = _read_events(stored)
     notes = [e for e in all_events if e.get("mileage") is None and (str(e.get("type", "")).casefold().startswith(("consulta", "limitacao", "limitação", "registo informativo")) or e.get("source") == "Bot Telegram")]
     events = [e for e in all_events if e not in notes]
-    vehicle = dict(vehicle or {})
-    if str(vehicle.get("make", "")).lower().startswith("a verificar"):
-        vehicle["make"] = "N/D"
-    if vehicle.get("model") == identifier:
-        vehicle["model"] = "N/D"
-    if kind == "PLATE" and vehicle.get("country") == "PT / UE":
-        vehicle["country"] = "N/D"
-    declared = context.user_data.get("declared_specs") or {}
-    if declared:
-        for field, value in declared.items():
-            if vehicle.get(field) in (None, "", "N/D"):
-                vehicle[field] = value + " (declarado)"
     result = await asyncio.to_thread(analyze_detailed, events,
         expected_vin=identifier if kind == "VIN" else None,
         expected_plate=identifier if kind == "PLATE" else None)
-    alerts = [a["message"] for a in result["alerts"]] or ["Sem anomalias nas leituras analisadas; não garante ausência de risco."]
-    # O formatador antigo ainda não conhece a confiança separada do risco.
-    try:
-        chunks = build_chat_report_messages(identifier=identifier, vehicle=vehicle or {}, events=events,
-            alerts=alerts, questions=result["questions"][:5], risk_level=result["risk_level"])
-    except Exception as exc:
-        logger.warning("Falha do formatador: %s", type(exc).__name__)
-        chunks = None
-    if chunks:
-        await send_chunks(msg, chunks)
-    else:
-        await _reply(msg, "Relatório: " + identifier + "\n" + "\n".join(alerts))
-    await _reply(msg, f"Confiança: {result['confidence']}\n"
-        f"Datas utilizáveis: {result['coverage']['usable_dates']}\nRisco mecânico: {result['technical_risk']}\n"
-        "Leituras extraídas não certificam autenticidade, fraude ou estado mecânico.")
-    if notes:
-        recent = list(dict.fromkeys(str(e.get("details") or "") for e in notes if str(e.get("type", "")).casefold() == "consulta informativa"))[-4:]
-        if recent:
-            await _reply(msg, "Fontes e limitações (não são histórico do veículo):\n" + "\n".join(recent))
-    if kind == "PLATE" and vehicle.get("make") in (None, "", "N/D"):
-        await _reply(msg, "Para avançar sem pagar: consulta a matrícula manualmente em https://checkviatura.pt/ ou envia o DUA/VIN. Introduz /dados Marca | Modelo | Ano | Motor para complementar o relatório. Usa /valor para estimar preços e /fontes para verificações gratuitas.")
-    if _ai_allowed(context) and (context.user_data.get("extra_context") or vehicle.get("make") not in (None,"","N/D")):
+    report, fields = await asyncio.to_thread(build_auto_report, identifier, kind, vehicle, result, notes)
+    await _reply(msg, report)
+    if _ai_allowed(context) and (fields or context.user_data.get("extra_context")):
+        await _reply(msg, "A preparar recomendações mecânicas com IA local…")
         try:
-            brief = await asyncio.to_thread(generate_local_vehicle_brief, identifier, vehicle or {}, events, alerts,
-                extra_context=context.user_data.get("extra_context", ""))
+            brief = await asyncio.to_thread(generate_local_vehicle_brief, identifier, fields, events,
+                [a["message"] for a in result["alerts"]][:8], extra_context=context.user_data.get("extra_context", ""))
             if brief:
-                await _reply(msg, "Análise complementar da IA local (hipóteses não verificadas):\n\n" + brief)
+                await _reply(msg, "Análise complementar da IA local — hipóteses a confirmar:\n\n" + brief)
         except AnalyzerError as exc:
-            await _reply(msg, f"Relatório local disponível. Análise IA indisponível: {exc}")
+            await _reply(msg, f"Dossiê disponível. IA local: {exc}")
 
 
-async def process_and_send_report(target_msg, context: ContextTypes.DEFAULT_TYPE, user_id: int, kind: str, identifier: str):
+async def _save_profile(context, selected, profile):
+    await _db(upsert_vehicle, selected[2], {PROFILE:profile})
+
+
+
+async def process_and_send_report(target_msg, context: ContextTypes.DEFAULT_TYPE, user_id: int, kind: str, identifier: str, profile=None):
     _, _, key = _select(context, user_id, kind, identifier)
     try:
         specs, events = await asyncio.to_thread(run_all_connectors, kind, identifier)
@@ -489,6 +465,8 @@ async def process_and_send_report(target_msg, context: ContextTypes.DEFAULT_TYPE
         saved, skipped = await _db(_connector_save, key, specs, events, kind, identifier)
         if skipped:
             await _reply(target_msg, f"Fontes externas: {saved} leituras novas; {skipped} omitidas por duplicação ou dados insuficientes.")
+    if profile is not None:
+        await _save_profile(context, (kind, identifier, key), profile)
     await _report(target_msg, context, kind, identifier, key)
 
 
@@ -508,7 +486,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if not await _allowed(update, context):
         return
-    await _reply(update.message, "Envia um VIN ou uma matrícula portuguesa para consultar fontes externas e criar um relatório.\n"
+    await _reply(update.message, "Envia uma matrícula portuguesa ou VIN: o bot reúne automaticamente as consultas disponíveis num dossiê. Se faltarem dados, responde numa única mensagem ao pedido.\n"
         "Podes enviar PDFs, fotografias e anúncios. Os documentos não são considerados verificados automaticamente.\n\n"
         "/novo — limpar seleção e notas da sessão\n/relatorio — relatório local do veículo selecionado\n"
         "/ia — ativar/desativar IA local nesta sessão\n/dados — indicar marca, modelo, ano e motor\n/valor — avaliar preço de mercado\n/fontes — consultas gratuitas\n"
@@ -575,9 +553,13 @@ async def data_cmd(update, context):
     kind, identifier, key = selected
     # Dados declarados ficam nas notas, não substituem especificações verificadas.
     declared = dict(zip(("make","model","year","engine"),parts))
+    existing, _ = await _db(get_vehicle_data, key)
+    profile = dict((existing or {}).get(PROFILE) or {})
+    profile.update(declared)
+    await _save_profile(context, selected, profile)
     context.user_data["declared_specs"] = declared
     _append_context(context, "Dados declarados pelo utilizador, não verificados: " + " | ".join(parts))
-    await _reply(update.message, "Dados declarados associados à sessão atual (não verificados). Usa /valor com os dados e /relatorio para atualizar a análise.")
+    await _reply(update.message, "Dados declarados guardados (não verificados). A atualizar o dossiê automaticamente.")
     await _report(update.message, context, kind, identifier, key)
 
 
@@ -677,8 +659,26 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     raw = (update.message.text or "").strip()
     kind, identifier = normalize_identifier(raw)
+    if "|" in raw:
+        parts = [p.strip() for p in raw.split("|")]
+        inline_kind, inline_id = normalize_identifier(parts[0])
+        selected = _active(context)
+        if inline_kind or (selected and len(parts) in (4, 5, 6)):
+            try:
+                profile = parse_profile(parts[1:] if inline_kind else parts)
+            except ValueError as exc:
+                await _reply(update.message, str(exc))
+                return
+            if inline_kind:
+                await _reply(update.message, f"A investigar {inline_id} e a reunir o dossiê…")
+                await process_and_send_report(update.message, context, update.effective_user.id, inline_kind, inline_id, profile=profile)
+            else:
+                await _save_profile(context, selected, profile)
+                await _reply(update.message, "Dados declarados guardados. A reunir o dossiê…")
+                await _report(update.message, context, *selected)
+            return
     if kind:
-        await _reply(update.message, f"A verificar {identifier}...")
+        await _reply(update.message, f"A investigar {identifier} e a reunir o dossiê…")
         await process_and_send_report(update.message, context, update.effective_user.id, kind, identifier)
     elif len(raw) >= 12:
         if _active(context):
