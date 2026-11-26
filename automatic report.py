@@ -111,3 +111,4 @@ def build_auto_report(identifier, kind, vehicle, analysis, notes):
         lines.extend(['','Para completar ou corrigir os dados, responde numa única mensagem (sem comandos):',
                       'Marca | Modelo | Ano | Km | Preço | Motor', 'Usa - quando desconhecido. Os dados ficam associados a este veículo como declarados.'])
     return '\n'.join(lines), fields
+    
