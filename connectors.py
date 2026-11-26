@@ -205,8 +205,9 @@ def run_all_connectors(kind, identifier):
     if kind == "PLATE":
         events.append(_note(kind, identifier, "IMT / IRN (consulta manual)",
             "Não foi consultada uma base de dados de matrículas. Envia o VIN ou o DUA para identificação. "
-            "Certidão de inspeções técnicas (pedido autenticado e pago): " + IMT +
-            " | Certidão do registo automóvel (pedido próprio): " + IRN))
+            "Consultas manuais gratuitas: https://checkviatura.pt/ (dados indicativos), "
+            "https://www.imt-ip.pt/matriculas-canceladas/ (cancelamento) e "
+            "https://www.asf.com.pt/pt/web/site-fga/verificar-matr%C3%ADcula (seguro)."))
         return specs, events
     if os.getenv("CONNECTORS_ALLOW_EXTERNAL", "1").strip().lower() not in {"1", "true", "yes", "on"}:
         return specs, [_note(kind, identifier, "Configuração local", "Consultas externas desativadas. Envia documentação para análise local.")]
@@ -224,5 +225,56 @@ def run_all_connectors(kind, identifier):
         events.append(_note(kind, identifier, "NHTSA — recolhas por modelo", note))
     else:
         events.append(_note(kind, identifier, "Campanhas de recolha", "Sem identificação técnica suficiente para pesquisa por modelo. Confirma o VIN diretamente com o fabricante."))
-    events.append(_note(kind, identifier, "IMT (consulta manual)", "A vPIC não fornece histórico de inspeções nem quilometragem. Para veículos portugueses, pede a certidão de inspeções: " + IMT))
+    events.append(_note(kind, identifier, "IMT (consulta manual)", "A vPIC não fornece histórico de inspeções nem quilometragem. Envia documentos que já possuas; não é necessário comprar relatórios para utilizar o bot."))
     return specs, events
+
+
+# API pública sem chave: https://transparent.pt/pt/api (CC BY 4.0).
+MARKET_API = 'https://transparent.pt/api/public/valuation'
+MARKET_REFS = 'https://transparent.pt/api/public/car_refs'
+
+
+def estimate_market(make, model, year, km):
+    if os.getenv('CONNECTORS_ALLOW_EXTERNAL','1').strip().lower() not in {'1','true','yes','on'}:
+        raise ConnectorError('Consultas externas desativadas.')
+    if not all(isinstance(x,str) and 1 <= len(x.strip()) <= 60 and all(c.isalnum() or c in ' .-+' for c in x) for x in (make,model)):
+        raise ValueError('Marca ou modelo inválidos.')
+    if type(year) is not int or not 1950 <= year <= date.today().year+1 or type(km) is not int or not 0 <= km <= 1_000_000:
+        raise ValueError('Ano ou quilometragem inválidos.')
+    make,model=make.strip(),model.strip()
+    key=_cache_key('market-v1',make.casefold(),model.casefold(),year,km)
+    cached=_cache_get(key,12)
+    if isinstance(cached,dict) and type(cached.get('found')) is bool:
+        return cached
+    # Usa a grafia oficial do fornecedor, sem adivinhar equivalências de versões.
+    def refs(params, field):
+        refkey=_cache_key('market-refs',field,params)
+        vals=_cache_get(refkey,168)
+        if not isinstance(vals,list):
+            vals=_get_json(MARKET_REFS,params).get(field)
+            if not isinstance(vals,list) or not vals or any(not isinstance(v,str) for v in vals):
+                raise ConnectorError('Lista de modelos indisponível.')
+            _cache_set(refkey,vals)
+        return vals
+    makes=refs({},'makes')
+    make=next((m for m in makes if m.casefold()==make.casefold()),None)
+    if not make:
+        raise ValueError('Marca não reconhecida pelo fornecedor.')
+    models=refs({'make':make},'models')
+    exact=next((m for m in models if m.casefold()==model.casefold()),None)
+    if not exact:
+        suggestions=[m for m in models if model.casefold().startswith(m.casefold()) or m.casefold().startswith(model.casefold())][:8]
+        raise ValueError('Modelo não reconhecido. '+('Experimenta: '+', '.join(suggestions) if suggestions else 'Modelos disponíveis (amostra): '+', '.join(models[:12])))
+    data=_get_json(MARKET_API,{'make':make,'model':exact,'year':year,'km':km})
+    if type(data.get('found')) is not bool or type(data.get('comps')) is not int or data['comps']<0:
+        raise ConnectorError('Resposta de mercado inválida.')
+    result={'found':data['found'],'comps':data['comps'],'make':make,'model':exact}
+    if data['found']:
+        prices=[data.get(k) for k in ('low','median','high')]
+        if any(type(p) is not int or not 0<p<=10_000_000 for p in prices) or prices!=sorted(prices) or data['comps']<1:
+            raise ConnectorError('Intervalo de mercado inválido.')
+        result.update(zip(('low','median','high'),prices))
+        result['rough']=data.get('rough') is not False or data['comps']<5
+        result['match_level']=data.get('match_level') if type(data.get('match_level')) is int else None
+    _cache_set(key,result)
+    return result
