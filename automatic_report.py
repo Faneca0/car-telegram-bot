@@ -6,7 +6,7 @@ from connectors import estimate_market, ConnectorError, _recall_summary
 from investigation import search_links, PORTALS
 
 PROFILE = 'declared_profile_v4'
-UNKNOWN = {'', 'n/d', 'n/a', 'nd', 'unknown', 'none', '-', 'desconhecido'}
+UNKNOWN = {'', 'n/d', 'n/a', 'nd', 'unknown', 'none', '-', 'desconhecido', 'desconhecida', 'null', 'not applicable', 'not available'}
 
 
 def known(v):
@@ -22,7 +22,7 @@ def parse_profile(parts):
         raise ValueError('Marca ou modelo inválidos.')
     def integer(v, lo, hi):
         if v == '-': return None
-        if not re.fullmatch(r'[0-9]{1,7}', v) or not lo <= int(v) <= hi:
+        if not re.fullmatch(r'[0-9]{1,8}', v) or not lo <= int(v) <= hi:
             raise ValueError('Ano, km ou preço inválido. Usa números inteiros sem separadores ou -.')
         return int(v)
     result = {'make':make, 'model':model, 'year':integer(year,1950,date.today().year+1),
@@ -90,9 +90,10 @@ def build_auto_report(identifier, kind, vehicle, analysis, notes):
             lines.append('Avaliação indisponível: '+str(exc)[:250])
     else: lines.append('Sem avaliação: faltam marca/modelo/ano/km utilizáveis ou existem divergências. Não foi estimado um preço.')
     lines.extend(['','4. Campanhas de segurança'])
-    recall_notes=[str(n.get('details') or '') for n in notes if 'recolhas por modelo' in str(n.get('source','')).casefold()]
+    # Notas históricas não têm chave de marca/modelo/ano nem prazo de validade.
+    # O conector mantém cache por identidade técnica e validade de 24 horas.
     if identity and not conflicts and os.getenv('CONNECTORS_ALLOW_EXTERNAL','1').lower() in {'1','true','yes','on'}:
-        try: lines.append(recall_notes[-1] if recall_notes else _recall_summary(str(fields['make']),str(fields['model']),str(fields['year'])))
+        try: lines.append(_recall_summary(str(fields['make']),str(fields['model']),str(fields['year'])))
         except (ConnectorError,ValueError): lines.append('Consulta NHTSA indisponível; não equivale a ausência de campanhas.')
     else: lines.append('Sem identificação suficiente ou consulta desativada.')
     lines.append('UE (consulta manual): https://ec.europa.eu/safety-gate-alerts/')
