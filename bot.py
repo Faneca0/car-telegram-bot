@@ -27,14 +27,14 @@ from database import (
     init_db, upsert_vehicle, add_event, get_vehicle_data,
     is_user_allowed, grant_access,
 )
-from connectors import run_all_connectors
-from vision_ocr import extract_vehicle_id_vision
+from connectors import run_all_connectors, estimate_market, ConnectorError
+from local_ai import (extract_vehicle_id_vision, ocr_image, enabled as local_ai_enabled,
+    generate_local_vehicle_brief, transcribe_and_summarize_text)
 from analyzer import (
     AnalyzerError, parse_pdf_detailed, analyze_detailed,
-    generate_gemini_vehicle_brief, transcribe_and_summarize_image,
-    transcribe_and_summarize_text,
 )
 from message_formatter import build_chat_report_messages
+from investigation import rdw_lookup, rdw_report, portal_report, normalize_country, search_links, ownership_cost
 
 logger = logging.getLogger(__name__)
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
@@ -92,7 +92,7 @@ async def _authorized(update):
 def _lock_session(context):
     # Mantém os históricos persistentes e o limite de tentativas de login.
     for key in ("auth_last_activity", "auth_wait_until", "active_vehicle",
-                "extra_context", "pending", "ai_opt_in"):
+                "extra_context", "pending", "ai_opt_in", "declared_specs"):
         context.user_data.pop(key, None)
 
 
@@ -241,11 +241,11 @@ async def send_chunks(target_msg, chunks):
 
 
 def _external_enabled():
-    return os.getenv("GEMINI_ALLOW_EXTERNAL", "").strip().lower() in {"1", "true", "yes"}
+    return local_ai_enabled()
 
 
 def _ai_allowed(context):
-    return _external_enabled() and context.user_data.get("ai_opt_in") is True
+    return _external_enabled() and context.user_data.get("ai_opt_in", False) is True
 
 
 def _append_context(context, text):
@@ -262,6 +262,7 @@ def _select(context, user_id, kind, identifier):
     if _active(context) != selected:
         # Notas anteriores não passam silenciosamente para outro veículo.
         context.user_data.pop("extra_context", None)
+        context.user_data.pop("declared_specs", None)
         context.user_data.pop("pending", None)
     context.user_data["active_vehicle"] = selected
     return selected
@@ -427,7 +428,21 @@ def _connector_save(key, specs, events, kind, identifier):
 
 async def _report(msg, context, kind, identifier, key):
     vehicle, stored = await _db(get_vehicle_data, key)
-    events = _read_events(stored)
+    all_events = _read_events(stored)
+    notes = [e for e in all_events if e.get("mileage") is None and (str(e.get("type", "")).casefold().startswith(("consulta", "limitacao", "limitação", "registo informativo")) or e.get("source") == "Bot Telegram")]
+    events = [e for e in all_events if e not in notes]
+    vehicle = dict(vehicle or {})
+    if str(vehicle.get("make", "")).lower().startswith("a verificar"):
+        vehicle["make"] = "N/D"
+    if vehicle.get("model") == identifier:
+        vehicle["model"] = "N/D"
+    if kind == "PLATE" and vehicle.get("country") == "PT / UE":
+        vehicle["country"] = "N/D"
+    declared = context.user_data.get("declared_specs") or {}
+    if declared:
+        for field, value in declared.items():
+            if vehicle.get(field) in (None, "", "N/D"):
+                vehicle[field] = value + " (declarado)"
     result = await asyncio.to_thread(analyze_detailed, events,
         expected_vin=identifier if kind == "VIN" else None,
         expected_plate=identifier if kind == "PLATE" else None)
@@ -443,15 +458,21 @@ async def _report(msg, context, kind, identifier, key):
         await send_chunks(msg, chunks)
     else:
         await _reply(msg, "Relatório: " + identifier + "\n" + "\n".join(alerts))
-    await _reply(msg, f"Risco documental: {result['risk_level']}\nConfiança: {result['confidence']}\n"
+    await _reply(msg, f"Confiança: {result['confidence']}\n"
         f"Datas utilizáveis: {result['coverage']['usable_dates']}\nRisco mecânico: {result['technical_risk']}\n"
         "Leituras extraídas não certificam autenticidade, fraude ou estado mecânico.")
-    if _ai_allowed(context):
+    if notes:
+        recent = list(dict.fromkeys(str(e.get("details") or "") for e in notes if str(e.get("type", "")).casefold() == "consulta informativa"))[-4:]
+        if recent:
+            await _reply(msg, "Fontes e limitações (não são histórico do veículo):\n" + "\n".join(recent))
+    if kind == "PLATE" and vehicle.get("make") in (None, "", "N/D"):
+        await _reply(msg, "Para avançar sem pagar: consulta a matrícula manualmente em https://checkviatura.pt/ ou envia o DUA/VIN. Introduz /dados Marca | Modelo | Ano | Motor para complementar o relatório. Usa /valor para estimar preços e /fontes para verificações gratuitas.")
+    if _ai_allowed(context) and (context.user_data.get("extra_context") or vehicle.get("make") not in (None,"","N/D")):
         try:
-            brief = await asyncio.to_thread(generate_gemini_vehicle_brief, identifier, vehicle or {}, events, alerts,
+            brief = await asyncio.to_thread(generate_local_vehicle_brief, identifier, vehicle or {}, events, alerts,
                 extra_context=context.user_data.get("extra_context", ""))
             if brief:
-                await _reply(msg, "Análise complementar da IA (não verificada):\n\n" + brief)
+                await _reply(msg, "Análise complementar da IA local (hipóteses não verificadas):\n\n" + brief)
         except AnalyzerError as exc:
             await _reply(msg, f"Relatório local disponível. Análise IA indisponível: {exc}")
 
@@ -490,7 +511,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await _reply(update.message, "Envia um VIN ou uma matrícula portuguesa para consultar fontes externas e criar um relatório.\n"
         "Podes enviar PDFs, fotografias e anúncios. Os documentos não são considerados verificados automaticamente.\n\n"
         "/novo — limpar seleção e notas da sessão\n/relatorio — relatório local do veículo selecionado\n"
-        "/ia — ativar ou desativar o envio para análise externa nesta sessão\n"
+        "/ia — ativar/desativar IA local nesta sessão\n/dados — indicar marca, modelo, ano e motor\n/valor — avaliar preço de mercado\n/fontes — consultas gratuitas\n"
+        "/investigar — fontes internacionais (NL automático)\n/pesquisa — links de pesquisa por VIN/matrícula\n/km — registar leitura declarada\n/custo — estimar despesas de utilização\n"
         "/convite — link de acesso (proprietário).\n/entrar — desbloquear\n/bloquear — fechar sessão.\n\nNão envies dados pessoais desnecessários.")
 
 
@@ -508,7 +530,7 @@ async def invite_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def new_cmd(update, context):
     if await _allowed(update, context):
-        for key in ("active_vehicle", "extra_context", "pending"):
+        for key in ("active_vehicle", "extra_context", "pending", "declared_specs"):
             context.user_data.pop(key, None)
         await _reply(update.message, "Seleção e notas limpas. O histórico persistente não foi eliminado. Envia outro VIN ou matrícula.")
 
@@ -525,22 +547,125 @@ async def report_cmd(update, context):
 async def ai_cmd(update, context):
     if not await _allowed(update, context):
         return
-    if not _external_enabled():
-        context.user_data.pop("ai_opt_in", None)
-        await _reply(update.message, "Análise externa desativada pelo administrador.")
-        return
     arg = context.args[0].lower() if context.args else ""
-    if arg == "on":
+    if arg == "on" and local_ai_enabled():
         context.user_data["ai_opt_in"] = True
-        await _reply(update.message, "IA externa ativada nesta sessão. Texto, imagens e dados do veículo necessários à análise poderão ser enviados a fornecedores externos. Usa /ia off para desativar.")
     elif arg == "off":
-        context.user_data.pop("ai_opt_in", None)
-        context.user_data.pop("pending", None)
-        context.user_data.pop("extra_context", None)
-        await _reply(update.message, "IA externa desativada. Notas temporárias e pedidos pendentes limpos.")
-    else:
-        await _reply(update.message, "A IA externa pode enviar dados a fornecedores externos (incluindo Gemini). Remove dados pessoais de terceiros.\n"
-            "Usa /ia on para autorizar nesta sessão ou /ia off para desativar. Estado: " + ("ativa" if _ai_allowed(context) else "inativa"))
+        context.user_data["ai_opt_in"] = False
+    await _reply(update.message, "IA local (Ollama): " + ("ativa" if _ai_allowed(context) else "inativa") + ". Sem Gemini nem fallback pago. /ia on ou /ia off. O OCR local funciona independentemente da IA.")
+
+
+async def sources_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    await _reply(update.message, "Fontes gratuitas — consulta manual quando não existe API autorizada:\nIdentificação: https://checkviatura.pt/\nSeguro: https://www.asf.com.pt/pt/web/site-fga/verificar-matr%C3%ADcula\nMatrícula cancelada: https://www.imt-ip.pt/matriculas-canceladas/\nRecolhas europeias: https://ec.europa.eu/safety-gate-alerts/\nVIN: https://vpic.nhtsa.dot.gov/decoder/ (cobertura sobretudo EUA)\nMercado: /valor. Nenhum histórico de acidentes ou IPO é garantido.")
+
+
+async def data_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    selected = _active(context)
+    if not selected:
+        await _reply(update.message, "Seleciona primeiro uma matrícula ou VIN.")
+        return
+    parts = [p.strip() for p in " ".join(context.args).split("|")]
+    if len(parts) != 4 or any(not p or len(p)>80 for p in parts) or not re.fullmatch(r"[0-9]{4}", parts[2]) or not 1950 <= int(parts[2]) <= date.today().year+1:
+        await _reply(update.message, "Formato: /dados Marca | Modelo | Ano | Motor\nExemplo: /dados Renault | Clio | 2015 | 1.5 dCi")
+        return
+    kind, identifier, key = selected
+    # Dados declarados ficam nas notas, não substituem especificações verificadas.
+    declared = dict(zip(("make","model","year","engine"),parts))
+    context.user_data["declared_specs"] = declared
+    _append_context(context, "Dados declarados pelo utilizador, não verificados: " + " | ".join(parts))
+    await _reply(update.message, "Dados declarados associados à sessão atual (não verificados). Usa /valor com os dados e /relatorio para atualizar a análise.")
+    await _report(update.message, context, kind, identifier, key)
+
+
+async def market_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    parts = [p.strip() for p in " ".join(context.args).split("|")]
+    if len(parts) not in (4,5) or not all(re.fullmatch(r"[0-9]{1,7}", p) for p in parts[2:]):
+        await _reply(update.message, "Formato: /valor Marca | Modelo | Ano | Km | Preço pedido (opcional)\nExemplo: /valor Renault | Clio | 2015 | 118000 | 8900\nEnvia apenas números inteiros, sem separadores.")
+        return
+    await _reply(update.message, "A consultar preços de anúncios comparáveis em Portugal (sem custo)...")
+    try:
+        value = await asyncio.to_thread(estimate_market, parts[0], parts[1], int(parts[2]), int(parts[3]))
+    except ValueError as exc:
+        await _reply(update.message, str(exc))
+        return
+    except ConnectorError:
+        await _reply(update.message, "Fonte de mercado indisponível ou limite de consultas atingido. Tenta mais tarde; não foi calculado nenhum preço.")
+        return
+    source = "\nFonte: TransparentCars — https://transparent.pt/pt/api (CC BY 4.0). Preços pedidos, não valores de venda efetiva. Estimativa indicativa, sem ajuste ao estado, motor ou versão exata."
+    if not value["found"]:
+        await _reply(update.message, f"Sem comparáveis suficientes ({value['comps']}). Não é possível estimar um preço." + source)
+        return
+    euros = lambda x: f"{x:,}".replace(",", " ") + " €"
+    lines = [f"Avaliação de mercado: {value['make']} {value['model']} ({parts[2]})", f"Quilometragem declarada: {parts[3]} km", f"Anúncios comparáveis: {value['comps']}", f"Limite inferior: {euros(value['low'])}", f"Mediana: {euros(value['median'])}", f"Limite superior: {euros(value['high'])}"]
+    if value['rough'] or value.get('match_level') in (None,0):
+        lines.append("Amostra reduzida ou correspondência ampla: confiança limitada.")
+    if len(parts)==5 and int(parts[4])>0:
+        price=int(parts[4]); comparison="abaixo" if price<value['low'] else "acima" if price>value['high'] else "dentro"
+        lines.append(f"Preço pedido: {euros(price)} — {comparison} da faixa estimada. Não é uma recomendação de compra.")
+    await _reply(update.message, "\n".join(lines)+source)
+
+
+async def investigate_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    if not context.args:
+        await _reply(update.message, "Uso: /investigar NL matrícula_antiga — consulta automática RDW. /investigar PT, GB, FR, BE, DE ou US — fontes manuais. Não é possível inferir o país da matrícula.")
+        return
+    try:
+        country = normalize_country(context.args[0])
+        if country == "NL" and len(context.args) > 1:
+            await _reply(update.message, "A consultar o registo oficial neerlandês RDW...")
+            data = await asyncio.to_thread(rdw_lookup, " ".join(context.args[1:]))
+            await _reply(update.message, rdw_report(data))
+        await _reply(update.message, portal_report(country))
+    except (ValueError, ConnectorError) as exc:
+        await _reply(update.message, str(exc))
+
+
+async def search_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    selected = _active(context)
+    if not selected:
+        await _reply(update.message, "Seleciona primeiro um VIN ou matrícula portuguesa.")
+        return
+    try:
+        await _reply(update.message, search_links(selected[1]))
+    except ValueError as exc:
+        await _reply(update.message, str(exc))
+
+
+async def cost_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    try:
+        await _reply(update.message, ownership_cost([p.strip() for p in " ".join(context.args).split("|")]))
+    except ValueError as exc:
+        await _reply(update.message, str(exc) + "\nExemplo: /custo 15000 | 6 | 1,70 | 150 | 500")
+
+
+async def mileage_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    selected = _active(context)
+    if not selected:
+        await _reply(update.message, "Seleciona primeiro um VIN ou matrícula.")
+        return
+    parts = [p.strip() for p in " ".join(context.args).split("|")]
+    if len(parts) != 3 or not _valid_date(parts[0]) or not re.fullmatch(r"[0-9]{1,7}", parts[1]) or int(parts[1]) > 5000000 or not 1 <= len(parts[2]) <= 200:
+        await _reply(update.message, "Formato: /km AAAA-MM-DD | km | origem da leitura\nExemplo: /km 2024-05-12 | 145000 | Fatura revisão. Só registes leituras reais, nunca previsões de revisão.")
+        return
+    kind, identifier, key = selected
+    event = {"date": parts[0], "event_date": parts[0], "mileage": int(parts[1]), "unit": "km", "mileage_kind": "odometer", "type": "Leitura declarada", "source": "Utilizador (não verificado)", "method": "manual", "details": "Origem declarada: " + parts[2]}
+    # Reutiliza o mecanismo de confirmação dos PDFs. Não marca identidade como verificada.
+    token = _pending(context, update.effective_user.id, {"kind":"pdf", "selected":selected, "events":[event], "source":"Utilizador (não verificado)"})
+    await update.message.reply_text(f"Associar {parts[0]} — {parts[1]} km a {identifier}? Leitura declarada, não verificada.", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Associar", callback_data=f"save:{token}"), InlineKeyboardButton("Cancelar", callback_data=f"cancel:{token}")]]))
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -582,25 +707,28 @@ async def _download(bot, file_id, path, max_bytes, declared_size=None):
 
 
 async def _photo_summary(msg, context, data, caption):
-    if not _ai_allowed(context):
-        await _reply(msg, "Para transcrever fotografias com IA externa, consulta /ia e volta a enviar a fotografia.")
-        return
     try:
-        summary = await asyncio.to_thread(transcribe_and_summarize_image, data, mime_type="image/jpeg", caption=caption)
-        if summary and _active(context):
-            _append_context(context, summary)
-        await _reply(msg, summary or "Não foi possível transcrever a fotografia.")
+        text = await asyncio.to_thread(ocr_image, data)
+        if not text:
+            await _reply(msg, "Nenhum texto legível. Envia uma fotografia mais nítida.")
+            return
+        await _reply(msg, "Transcrição OCR local (não verificada):\n" + text[:12000])
+        if _active(context):
+            _append_context(context, text)
+        if _ai_allowed(context):
+            try:
+                summary = await asyncio.to_thread(transcribe_and_summarize_text, text[:12000], mode="OCR de fotografia")
+                await _reply(msg, "Resumo IA local (não verificado):\n" + summary)
+            except AnalyzerError as exc:
+                await _reply(msg, str(exc))
     except AnalyzerError as exc:
-        await _reply(msg, f"Análise da fotografia indisponível: {exc}")
+        await _reply(msg, str(exc))
 
 
 async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await _allowed(update, context) or not update.message.photo:
         return
     msg = update.message
-    if not _ai_allowed(context):
-        await _reply(msg, "A leitura de imagens está desativada nesta sessão. Consulta /ia ou envia o identificador por texto.")
-        return
     photo = msg.photo[-1]
     caption = (msg.caption or "").strip()
     await _reply(msg, "A analisar a imagem...")
@@ -696,7 +824,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     action, token = match.groups()
     pending = _take_pending(context, query.from_user.id, token, action)
     if pending is None:
-        await query.edit_message_text("Pedido expirado ou inválido. Envia novamente o documento ou fotografia.")
+        await query.edit_message_text("Pedido expirado ou inválido. Repete o pedido.")
         return
     if action == "cancel":
         await query.edit_message_text("Pedido cancelado.")
@@ -705,9 +833,6 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await process_and_send_report(query.message, context, query.from_user.id, pending["identifier_kind"], pending["identifier"])
     elif action == "doc":
         await query.edit_message_text("A transcrever a fotografia original...")
-        if not _ai_allowed(context):
-            await _reply(query.message, "IA externa desativada. Consulta /ia.")
-            return
         try:
             with tempfile.TemporaryDirectory(prefix="auto-photo-") as tmp:
                 path = Path(tmp) / "photo.jpg"
@@ -718,7 +843,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await _reply(query.message, str(exc))
     elif action == "save":
         if _active(context) != pending["selected"]:
-            await query.edit_message_text("O veículo selecionado mudou. Reenvia o PDF.")
+            await query.edit_message_text("O veículo selecionado mudou. Repete o pedido de associação.")
             return
         kind, identifier, key = pending["selected"]
         await query.edit_message_text("A associar leituras candidatas...")
@@ -754,7 +879,7 @@ def main():
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("km", mileage_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))
