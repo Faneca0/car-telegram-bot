@@ -1,0 +1,259 @@
+"""Local, evidence-only CarBot PNGs. No generative text or invented values."""
+import io, re, hashlib, os, unicodedata
+from datetime import date
+from urllib.parse import quote
+from PIL import Image, ImageDraw, ImageOps
+from visual_report import font, localized, market_values, section_map
+import history_sources as hs
+
+BG='#0A1423'; CARD='#142439'; LINE='#29415A'; INK='#F4F8FC'; MUTED='#AABCD0'; TEAL='#5EE8D2'; AMBER='#F5C778'; RED='#FFA0A1'
+W=1080; M=48; MAX_H=7800
+
+def value(x):
+    if type(x) not in (str,int,float): return ''
+    s=' '.join(str(x).split())
+    if not s or s.casefold() in {'none','null','n/a','n/d','-','unknown','desconhecido','desconhecida','não apurado','não identificado','indeterminado'}: return ''
+    return re.sub(r'https?://\S+|www\.\S+','',s).strip()
+
+def num(x): return f'{x:,}'.replace(',',' ') if type(x)==int else value(x)
+def date_label(x):
+    try: return date.fromisoformat(x).strftime('%d/%m/%Y')
+    except (TypeError,ValueError): return value(x)
+def join(*xs): return ' · '.join(value(x) for x in xs if value(x))
+def row(label,x): return (label,value(x)) if value(x) else None
+
+def blocks(fields, analysis, report, provider=None, history=None, photos=None):
+    """Positive allowlists, not a blacklist of unavailable prose. Preserve provenance."""
+    provider=provider or {}; history=history or {}; photos=photos or {}; fields=fields or {}; analysis=analysis or {}
+    remote=provider.get('fields',{}) if provider.get('status')=='ok' else {}; mot=history.get('mot') or {}
+    sections=section_map(report); out=[]
+    def add(title, rows, note='', chart=None, images=None):
+        rows=[x for x in rows if x and x[1]]
+        if rows or images: out.append(dict(title=title,rows=rows,note=note,chart=chart,images=images or []))
+    spec=dict(fields); spec.update(remote)
+    if mot.get('status')=='ok' and mot.get('lookup_kind')=='registration':
+        for k in ('fuel','engine_size','first_registration'): 
+            if mot.get(k) is not None: spec[k]=mot[k]
+    labels={'year':'Ano','version':'Versão','fuel':'Combustível','engine_size':'Cilindrada','power_hp':'Potência','power_kw':'Potência (kW)','engine_code':'Código do motor','first_registration':'Primeira matrícula','color':'Cor','transmission':'Caixa','co2':'CO₂','vin':'VIN indicado'}
+    units={'engine_size':' cm³','power_hp':' hp','power_kw':' kW','co2':' g/km'}
+    rows=[]
+    for k,label in labels.items():
+        v=value(spec.get(k))
+        if v: rows.append(row(label,date_label(v) if k=='first_registration' else localized(v)+units.get(k,'')))
+    if not remote and not spec.get('fuel') and fields.get('engine'): rows.append(row('Motor',localized(fields['engine'])))
+    source='MyCarPlate / dados locais quando aplicável · confirmar no DUA' if remote else ('DVSA MOT · identificação pela matrícula' if mot.get('lookup_kind')=='registration' and mot.get('status')=='ok' else 'Dados locais / declarados')
+    if not rows and (fields.get('make') or fields.get('model')): rows.append(row('Identificação',source))
+    add('Ficha técnica',rows,source if rows and rows[0][0]!='Identificação' else '')
+    m=market_values(report)
+    if m and int(m.group(3))>0:
+        low,high=[int(x.replace(' ','').replace('€','')) for x in m.group(1).split(' – ')]; med=int(m.group(2).replace(' ','').replace('€',''))
+        src='MyCarPlate' if 'MyCarPlate — estimativa' in report else 'TransparentCars'
+        stamp=(provider.get('market') or {}).get('as_of') if src=='MyCarPlate' else None
+        mr=[row('Comparáveis',m.group(3)),row('Data da estimativa',stamp)]
+        for line in sections.get('3','').splitlines():
+            if re.match(r'^Preço pedido(?: declarado)?:',line): mr.append(row('Preço pedido',line.split(':',1)[1].strip()))
+        add('Mercado',mr,src+' · preços de anúncio, não de venda',('range',low,med,high))
+    timeline=[]
+    for e in analysis.get('timeline',[]) or []:
+        try:
+            d=date.fromisoformat(e['date']); km=e['mileage']
+            if type(km)==int and km>=0 and d<=date.today(): timeline.append((d,km,e))
+        except (TypeError,KeyError,ValueError): pass
+    timeline.sort(key=lambda x:x[:2]); kmrows=[row(d.strftime('%d/%m/%Y'),join(num(km)+' km',e.get('source'),'verificada' if e.get('verified') else 'não verificada')) for d,km,e in timeline]
+    if type(remote.get('reported_km'))==int: kmrows.append(row('Leitura indicada',num(remote['reported_km'])+' km · MyCarPlate · sem data'))
+    for line in sections.get('2','').splitlines():
+        if line.startswith('Km declarados:'): kmrows.append(row('Declarados',line.split(':',1)[1].strip()))
+    add('Quilometragem',kmrows,'Leituras históricas; não indicam necessariamente a quilometragem atual.',('km',[(d,k) for d,k,_ in timeline]) if len({d for d,_,_ in timeline})>=2 else None)
+    alerts=[]
+    for a in analysis.get('alerts',[]):
+        if a.get('code') in {'MILEAGE_ROLLBACK','SAME_DAY_CONFLICT','IDENTITY_CONFLICT','FAST_INCREASE','UNCONFIRMED_IDENTITY','INVALID_RECORDS','EXCLUDED_RECORDS','LOW_USAGE','COVERAGE_GAP','STALE_HISTORY'}:
+            alerts.append(row('Atenção',a.get('message')))
+    for line in report.splitlines():
+        if line.startswith('Divergência entre dados declarados e anteriores:'): alerts.append(row('Identificação',line))
+        if line.startswith('A quilometragem declarada é inferior'): alerts.append(row('Quilometragem',line))
+    add('Inconsistências',alerts,'Indícios documentais; não são prova de fraude.')
+    r=history.get('recalls') or {}; rr=[]
+    if r.get('status')=='ok' and r.get('records'):
+        for e in r['records']:
+            rr.append(row(join(date_label(e.get('date')),e.get('id')),join(e.get('reason'),e.get('risk'))))
+            if value(e.get('scope')): rr.append(row('Âmbito',e['scope']))
+            if value(e.get('action')): rr.append(row('Medida indicada',e['action']))
+        add('Campanhas possíveis',rr,join('RappelConso · França · por marca/modelo; não confirmado para o VIN',f"{r['total']} correspondências; lista parcial" if r.get('total',0)>len(r['records']) else '', 'catálogo desatualizado' if r.get('stale') else '',date_label(r.get('consulted'))))
+    for l in sections.get('4','').splitlines():
+        if re.search(r'mercado EUA\): [1-9]\d* campanhas identificadas',l): add('Campanhas EUA', [row('NHTSA',l.split('Não confirma')[0])], 'Possíveis por modelo; aplicação ao VIN não confirmada.')
+    a=history.get('auction') or {}; ar=[]
+    if a.get('status')=='ok':
+        for e in a.get('lots',[]):
+            ar.append(row(join(date_label(e.get('date')),e.get('platform')),join('Lote '+value(e.get('lot')) if value(e.get('lot')) else '',e.get('location'),e.get('outcome')) or 'Registo de leilão'))
+            for k,label in [('damage','Dano principal'),('secondary','Dano secundário'),('loss','Tipo de perda declarado'),('title','Documento')]: ar.append(row(label,e.get(k)))
+            if type(e.get('km'))==int: ar.append(row('Odómetro do lote',num(e['km'])+' km · não verificado'))
+            if type(e.get('price_usd'))==int: ar.append(row('Venda indicada',num(e['price_usd'])+' USD'))
+            if e.get('photos'): ar.append(row('Fotos indicadas',e['photos']))
+        for e in a.get('sales',[]): ar.append(row(join(date_label(e.get('date')),e.get('platform')),join(e.get('status'),str(e['price'])+' (moeda não confirmada)' if e.get('price') is not None else '')))
+        add('Leilões e danos declarados',ar,'Apibara · arquivo parcial; não comprova sinistro de seguradora.')
+    stats=hs.mot_summary(mot)
+    if stats and stats['tests']:
+        mr=[row('Inspeções',stats['tests']),row('Aprovações',stats['passed']),row('Reprovações',stats['failed'])]
+        if stats['defects']: mr.extend([row('Defeitos / observações',stats['defects']),row('Graves / perigosos',f"{stats['major']} / {stats['dangerous']}")])
+        for t in mot.get('tests',[]):
+            mr.append(row(date_label(t.get('date')),join('Aprovado' if t.get('result')=='PASSED' else 'Reprovado',num(t['km'])+' km' if type(t.get('km'))==int else '')))
+            for d in t.get('defects',[]): mr.append(row(hs.defect_category(d),d.get('text')))
+        add('Inspeções britânicas',mr,join('DVSA MOT · ocorrências históricas, não diagnóstico atual','Registos parciais' if stats['partial'] else ''))
+    docs=[]
+    for l in history.get('documents',[]):
+        if l.startswith('• '): docs.append(row('Menção',l[2:].replace(' · data não apurada','')))
+    add('Documentos associados',docs,'Menções não verificadas; podem incluir negações e não comprovam ocorrências.')
+    cr=[]; cost=sections.get('5','')
+    if cost.startswith('5. Custos de utilização em Portugal — estimativas'):
+        for l in cost.splitlines():
+            if 'média diária DGEG' in l: cr.append(row('Combustível',l.split(' (hora')[0]))
+            elif re.match(r'^• [568] L/100 km:',l): cr.append(row(l.split(':',1)[0][2:],l.split(':',1)[1].strip()))
+            elif l.startswith('NEDC:'): cr.append(row('IUC 2026 · cenário B',l))
+        add('Custos estimados',cr,join('15 000 km/ano; consumo hipotético' if any(x and x[0]=='Combustível' for x in cr) else '', 'IUC sujeito a categoria, ciclo e elegibilidade; não é liquidação oficial' if any(x and x[0].startswith('IUC') for x in cr) else ''))
+    mech=[]; pending=False
+    for l in sections.get('7','').splitlines():
+        if l.startswith('Verificações preventivas'): break
+        if l.startswith(('• Família PureTech','• Possível família PureTech','• Família 1.5 BlueHDi','• Possível 1.5 BlueHDi','• Depósito de ureia/AdBlue')):
+            mech.append(row('Família / sistema',l[2:])); pending=True
+        elif pending and l.startswith('  '): mech.append(row('Fonte' if l.strip().startswith('Fonte:') else 'Verificação',l.strip().removeprefix('Fonte: ')))
+        else: pending=False
+    add('Mecânica · problemas documentados',mech,'Correspondência possível de família; não são avarias detetadas neste veículo.')
+    listings=photos.get('listings') or [] if photos.get('status') in ('ok','partial') else []
+    lr=[]; points=[]
+    for l in sorted(listings,key=lambda x:x.get('date') or ''):
+        k,p=l.get('km'),l.get('price'); v=join(num(p)+' €' if type(p)==int else '',num(k)+' km' if type(k)==int else '')
+        if v: lr.append(row(join(date_label(l.get('date')),l.get('source')),v))
+        if type(k)==int and l.get('date'):
+            try: points.append((date.fromisoformat(l['date']),k))
+            except ValueError: pass
+    if any(a[0]<b[0] and a[1]>b[1] for a in points for b in points): lr.append(row('Atenção','Descida entre quilometragens anunciadas; não prova adulteração.'))
+    add('Anúncios e preços',lr,'Tavily · excertos públicos não verificados na página; valores anunciados, não venda ou km real.',('km',sorted(set(points))) if len({d for d,k in points})>=2 and len(set(points))==len({d for d,k in points}) else None)
+    pictures=[]
+    for item in photos.get('photos',[]) if photos.get('status') in ('ok','partial') else []:
+        try:
+            with Image.open(io.BytesIO(item['data'])) as im:
+                if im.width*im.height>12_000_000: continue
+                pictures.append((im.convert('RGB'),join('Matrícula coincidente por OCR',item.get('source'))))
+        except (KeyError,ValueError,OSError,TypeError): pass
+    add('Fotografias públicas',[],'Correspondência OCR indicativa; identidade, data e danos não certificados.',images=pictures)
+    return out
+
+# Independent curated public model catalogue; no plate/VIN or provider payload sent.
+# Fixed file titles, generation windows (boundary years intentionally avoided if ambiguous).
+CATALOGUE={
+ ('audi','a1'):[(2011,2017,'Audi A1 1.4 T Front.JPG','Thomas doerfer','CC BY 3.0')],
+ ('renault','clio'):[(2013,2018,'Renault CLIO IV.JPG','Geonidiusz','CC BY-SA 3.0')],
+ ('opel','corsa'):[(2007,2013,'Opel Corsa D front.jpg','M 93','CC BY-SA 3.0')],
+}
+def norm(s): return re.sub(r'[^a-z0-9]','',unicodedata.normalize('NFKD',value(s)).encode('ascii','ignore').decode().lower())
+def model_photo(fields, provider=None):
+    if os.getenv('CONNECTORS_ALLOW_EXTERNAL','1')!='1': return None
+    try: year=int(fields.get('year'))
+    except (ValueError,TypeError): year=0
+    for lo,hi,title,author,license in CATALOGUE.get((norm(fields.get('make')),norm(fields.get('model'))),[]):
+        if not lo<=year<=hi: continue
+        name=title.replace(' ','_'); digest=hashlib.md5(name.encode()).hexdigest(); url='https://upload.wikimedia.org/wikipedia/commons/'+digest[0]+'/'+digest[:2]+'/'+quote(name)
+        try:
+            from vehicle_photos import download_image
+            data=download_image(url)
+            with Image.open(io.BytesIO(data)) as im:
+                if im.width*im.height>12_000_000: return None
+                pic=ImageOps.exif_transpose(im).convert('RGB'); pic.thumbnail((850,600))
+            return pic, 'Foto ilustrativa do modelo · não é este veículo', f'{author} / Wikimedia Commons · {license} · {title} (redimensionada) · creativecommons.org/licenses/{"by-sa" if "BY-SA" in license else "by"}/3.0/'
+        except Exception: break
+    from model_catalogue import lookup
+    return lookup(fields)
+
+
+def render(identifier, fields, analysis, report, provider=None, history=None, photos=None, model=None):
+    """PNG pages; only split if the Telegram photo dimension limit requires it."""
+    items=blocks(fields,analysis,report,provider,history,photos); pages=[]; im=None; d=None; y=0; current='' 
+    name=join(fields.get('make'),fields.get('model')).replace(' · ',' ') or 'Consulta automóvel'
+    def text(x,y,s,size=32,color=INK,bold=False): d.text((x,y),str(s),font=font(size,bold),fill=color)
+    def wrap(s,width,size,bold=False):
+        f=font(size,bold); out=[]; cur=''
+        for word in str(s).split():
+            while d.textlength(word,font=f)>width:
+                cut=1
+                while cut<len(word) and d.textlength(word[:cut+1],font=f)<=width: cut+=1
+                if cur: out.append(cur); cur=''
+                out.append(word[:cut]); word=word[cut:]
+            test=join_words(cur,word)
+            if cur and d.textlength(test,font=f)>width: out.append(cur); cur=word
+            else: cur=test
+        if cur: out.append(cur)
+        return out
+    def join_words(a,b): return (a+' '+b).strip()
+    def lines(x,y,s,width,size=30,color=INK,bold=False):
+        for line in wrap(s,width,size,bold): text(x,y,line,size,color,bold); y+=size+10
+        return y
+    def panel(x,y,x2,y2): d.rounded_rectangle((x,y,x2,y2),radius=24,fill=CARD,outline=LINE,width=2)
+    def finish():
+        nonlocal y
+        d.line((M,y,W-M,y),fill=LINE,width=2); y+=18
+        y=lines(M,y,'CarBot · Apenas dados disponíveis · ausência de informação não comprova ausência de problemas.',W-2*M,23,MUTED); y+=25
+        b=io.BytesIO(); im.crop((0,0,W,y)).save(b,'PNG',optimize=True); pages.append(b.getvalue())
+    def new(first=False):
+        nonlocal im,d,y
+        im=Image.new('RGB',(W,MAX_H),BG); d=ImageDraw.Draw(im); y=40
+        text(M,y,'CARBOT  /  DOSSIÊ AUTOMÓVEL',27,TEAL,True); y+=52
+        platew=min(W-2*M,int(d.textlength(identifier,font=font(48,True)))+100)
+        d.rounded_rectangle((M,y,M+platew,y+74),radius=13,fill='#F2F6FC'); d.rounded_rectangle((M,y,M+48,y+74),radius=10,fill='#2253A3'); text(M+65,y+7,identifier,48,BG,True); y+=93
+        y=lines(M,y,name,W-2*M,46,INK,True)+20
+        if first and model:
+            pic,lab,credit=model; pic=pic.copy(); pic.thumbnail((W-2*M,340)); im.paste(pic,((W-pic.width)//2,y)); y+=pic.height+10
+            y=lines(M,y,lab,W-2*M,25,TEAL,True); y=lines(M,y,credit,W-2*M,20,MUTED)+16
+    def ensure(h):
+        if y+h+145>MAX_H:
+            finish(); new()
+            if current: heading(current+' · continuação')
+    def heading(s):
+        nonlocal y
+        ensure(180); d.rounded_rectangle((M,y+5,M+12,y+40),radius=5,fill=TEAL); y=lines(M+30,y,s,W-2*M-30,35,INK,True)+15
+    def item(label,val):
+        nonlocal y
+        l=wrap(label,280,26,True); v=wrap(val,610,30)
+        for offset in range(0,max(len(l),len(v)),100):
+            ll=l[offset:offset+100]; vv=v[offset:offset+100]; h=max(len(ll)*36,len(vv)*40)+34; ensure(h); panel(M,y,W-M,y+h)
+            for j,line in enumerate(ll): text(M+24,y+15+j*36,line,26,MUTED,True)
+            for j,line in enumerate(vv): text(M+334,y+14+j*40,line,30)
+            y+=h+8
+    def chart(c):
+        nonlocal y
+        ensure(310); panel(M,y,W-M,y+286); left=160; right=920
+        if c[0]=='range':
+            _,lo,med,hi=c; x=left+(right-left)*(med-lo)/max(1,hi-lo); x=(left+right)/2 if hi==lo else x
+            text(M+30,y+24,'Faixa de mercado',28,MUTED,True); d.line((left,y+135,right,y+135),fill=TEAL,width=6)
+            for pos in (left,x,right): d.ellipse((pos-8,y+127,pos+8,y+143),fill=TEAL)
+            for pos,label,price in [(left,'Inferior',lo),(right,'Superior',hi)]:
+                d.text((pos,y+165),label,font=font(24),fill=MUTED,anchor='mt'); d.text((pos,y+202),num(price)+' €',font=font(30,True),fill=INK,anchor='mt')
+            d.text((max(190,min(890,x)),y+82),'Mediana · '+num(med)+' €',font=font(30,True),fill=TEAL,anchor='mt')
+        else:
+            pts=c[1]; lo=min(k for _,k in pts); hi=max(k for _,k in pts); start=min(a for a,_ in pts); end=max(a for a,_ in pts); span=max(1,(end-start).days)
+            text(M+30,y+20,'Evolução · km',26,MUTED,True)
+            for yy,v in [(y+70,hi),(y+210,lo)]: d.line((200,yy,970,yy),fill=LINE,width=2); text(M+20,yy-10,num(v),22,MUTED)
+            coords=[(200+(a-start).days/span*770,y+210-(k-lo)/max(1,hi-lo)*140) for a,k in pts]
+            for i in range(1,len(coords)): d.line((coords[i-1],coords[i]),fill=RED if pts[i][1]<pts[i-1][1] else TEAL,width=5)
+            for x,yy in coords: d.ellipse((x-5,yy-5,x+5,yy+5),fill=INK)
+            text(200,y+240,start.strftime('%m/%Y'),22,MUTED); d.text((970,y+240),end.strftime('%m/%Y'),font=font(22),fill=MUTED,anchor='rt')
+        y+=306
+    # The first OCR-matched photo goes in the header; never repeat it below.
+    for b in list(items):
+        if b['title']=='Fotografias públicas' and b['images']:
+            pic, label=b['images'].pop(0)
+            model=(pic,label,'Correspondência indicativa · identidade, data e danos não certificados.')
+            if not b['images']: items.remove(b)
+            break
+    new(True)
+    for b in items:
+        current=''
+        heading(b['title']); current=b['title']
+        if b['chart']: chart(b['chart'])
+        for label,v in b['rows']: item(label,v)
+        for pic,label in b['images']:
+            pic=pic.copy(); pic.thumbnail((W-2*M-40,530)); ensure(pic.height+130); im.paste(pic,((W-pic.width)//2,y)); y+=pic.height+10; y=lines(M,y,label,W-2*M,25,MUTED)+18
+        if b['note']:
+            ensure(125); y=lines(M+8,y,b['note'],W-2*M-16,23,MUTED)+20
+        y+=18
+    if not items and name=='Consulta automóvel': y=lines(M,y,'Não foram devolvidos dados utilizáveis nesta consulta.',W-2*M,30,MUTED)+20
+    finish(); return pages
