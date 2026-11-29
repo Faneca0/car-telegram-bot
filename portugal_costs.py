@@ -134,3 +134,32 @@ def enrich(report, vehicle, provider):
     if f in checks and marker in out:
         out=out.replace(marker,marker+'Cuidados por tipo de combustível (não são defeitos conhecidos deste veículo):\n'+checks[f]+'\n',1)
     return out
+
+
+def electric_scenario(document_rows):
+    """Use only the homologated consumption and a locally configured tariff."""
+    from document_specs import FIELDS
+
+    label = FIELDS['consumption'][0]
+    readings = {value for field, value in document_rows if field == label}
+    if len(readings) != 1:
+        return []
+    value = next(iter(readings))
+    if not value.endswith(' kWh/100 km'):
+        return []
+    consumption = number(value.removesuffix(' kWh/100 km'), 1, 100)
+    if consumption is None:
+        return []
+    annual_km = 15000
+    energy = consumption * annual_km / 100
+    energy_text = f'{energy:,.1f}'.replace(',', ' ').replace('.', ',')
+    rows = [('Energia anual estimada', f'{energy_text} kWh')]
+    tariff = number(os.getenv('CARBOT_ELECTRIC_TARIFF_EUR_KWH', ''), 0, 5)
+    if tariff is None:
+        rows.append(('Custo de carregamento', 'Por apurar · tarifa não configurada'))
+    else:
+        rows.extend([
+            ('Tarifa configurada', f'{tariff:f}'.replace('.', ',') + ' €/kWh'),
+            ('Custo anual estimado', money(energy * tariff)),
+        ])
+    return rows

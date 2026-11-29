@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urljoin
 import requests
 import listing_history
+from research_metrics import credited
 import investigation_pt
 from PIL import Image, ImageOps
 
@@ -229,13 +230,14 @@ def candidates(payloads, plate):
 def collect(plate):
     p = plate_value(plate)
     variants = ['-'.join(p[i:i+2] for i in (0,2,4)), p]
-    payloads=[]; statuses=[]
+    payloads=[]; statuses=[]; attempts=[]
     for variant,strategy in [(variants[0],'general'),(variants[1],'general'),(variants[0],'listings'),(variants[1],'adaptive')]:
         # Use the fourth credit for the remaining information gap. Only user-supplied plate leaves the server.
         if strategy=='adaptive':
             strategy='specifications' if listing_history.extract(payloads,p) else 'auctions'
         status,data=search(variant,strategy)
         statuses.append(status)
+        attempts.append({'status': status, 'credits': credited(data)})
         if status=='ok':
             payloads.append(data)
         else:
@@ -264,7 +266,7 @@ def collect(plate):
             reason=str(exc) if isinstance(exc,ImageFetchError) else type(exc).__name__
             errors[reason]=errors.get(reason,0)+1
     logging.getLogger(__name__).info('Tavily pedidos=%d estados=%s menções=%d candidatos=%d transferidos=%d OCR=%d fotos=%d erros=%s',len(statuses),statuses,mentions,len(items),downloaded,checked,len(photos),errors)
-    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listing_history.extract(payloads,p),'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':investigation_pt.public_vins(payloads,p),'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat()}
+    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listing_history.extract(payloads,p),'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':investigation_pt.public_vins(payloads,p),'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat(),'attempts':attempts}
 
 
 def summary(result):

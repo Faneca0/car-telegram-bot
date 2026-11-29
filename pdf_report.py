@@ -24,7 +24,37 @@ def blocks_text(blocks):
     return '\n\n'.join(sections) or 'Sem informação disponível para exportar.'
 
 
-def render_pdf(identifier, report, dashboard=None, *, generated_on=None, photos=()):
+def chart_series(blocks, metric):
+    """Keep source groups separate and suppress ambiguous dates."""
+    if metric == 'price':
+        key = 'price_chart'
+        labels = {
+            'Anúncios e preços': 'Preços anunciados · Portugal',
+            'Registos públicos por VIN': 'Preços anunciados · pesquisa por VIN',
+            'Registos pessoais': 'Preços declarados pelo utilizador',
+        }
+    else:
+        key = 'chart'
+        labels = {
+            'Quilometragem': 'Evolução da quilometragem · leituras da cronologia',
+            'Anúncios e preços': 'Quilometragem anunciada · Portugal',
+            'Registos pessoais': 'Quilometragem declarada pelo utilizador',
+        }
+    minimum = 1 if metric == 'price' else 0
+    series = []
+    for block in blocks:
+        chart = block.get(key)
+        title = labels.get(block['title'])
+        if title and chart and chart[0] == metric:
+            points = {(stamp, value) for stamp, value in chart[1]
+                      if type(stamp) is date and stamp <= date.today() and type(value) is int and value >= minimum}
+            days = {stamp for stamp, _ in points}
+            if len(days) >= 2 and len(days) == len(points):
+                series.append((title, sorted(points)[-30:]))
+    return series
+
+
+def render_pdf(identifier, report, dashboard=None, *, generated_on=None, photos=(), prices=(), mileage=()):
     if not isinstance(report, str) or not report.strip() or len(report) > MAX_REPORT:
         raise ValueError('Dossiê vazio ou acima do limite de exportação.')
     # Lazy imports: a missing optional PDF dependency never stops the Telegram bot.
@@ -35,6 +65,7 @@ def render_pdf(identifier, report, dashboard=None, *, generated_on=None, photos=
     from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Image, PageBreak
     from PIL import Image as PILImage
+    from reportlab.graphics.shapes import Drawing, Line, Circle, String
     fontdir = Path('/usr/share/fonts/truetype/dejavu')
     for name, file in [('CarBotSans', 'DejaVuSans.ttf'), ('CarBotBold', 'DejaVuSans-Bold.ttf')]:
         if name not in pdfmetrics.getRegisteredFontNames():
@@ -82,6 +113,34 @@ def render_pdf(identifier, report, dashboard=None, *, generated_on=None, photos=
             stream.seek(0)
             story.extend([Image(stream, width=thumbnail.width, height=thumbnail.height),
                           para(caption + ' · associação indicativa', 'note')])
+    charts = [(title, points, 'km') for title, points in mileage]
+    charts.extend((title, points, '€') for title, points in prices)
+    for title, points, unit in charts:
+        story.append(para(title, 'heading'))
+        chart = Drawing(470, 142)
+        left, right, bottom, top = 76, 452, 25, 124
+        low, high = min(value for _, value in points), max(value for _, value in points)
+        first, last = points[0][0], points[-1][0]
+        chart.add(Line(left, bottom, right, bottom, strokeColor=muted))
+        chart.add(Line(left, bottom, left, top, strokeColor=muted))
+        for value, y in [(low, bottom), (high, top)] if low != high else [(low, (bottom + top) / 2)]:
+            chart.add(String(left - 8, y - 3, f'{value:,} {unit}'.replace(',', ' '),
+                             textAnchor='end', fontName='CarBotSans', fontSize=9, fillColor=muted))
+        for stamp, x, anchor in ((first, left, 'start'), (last, right, 'end')):
+            chart.add(String(x, 8, stamp.strftime('%d/%m/%Y'), textAnchor=anchor,
+                             fontName='CarBotSans', fontSize=9, fillColor=muted))
+        previous = None
+        for stamp, value in points:
+            x = left + (right - left) * (stamp - first).days / (last - first).days
+            y = bottom + (top - bottom) * ((value - low) / (high - low) if high != low else 0.5)
+            if previous:
+                chart.add(Line(*previous, x, y, strokeColor=teal, strokeWidth=1.5))
+            chart.add(Circle(x, y, 2.5, strokeColor=teal, fillColor=teal))
+            previous = x, y
+        story.append(chart)
+        note = ('Leituras datadas com a origem indicada na cronologia. As lacunas continuam por apurar.'
+                if unit == 'km' else 'Observações datadas. Os valores anunciados ou declarados não confirmam vendas.')
+        story.append(para(note, 'note'))
     for line in report.splitlines():
         line = line.strip()
         if not line:

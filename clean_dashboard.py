@@ -8,6 +8,9 @@ import history_sources as hs
 import investigation_pt
 import purchase_intel
 import evidence_report
+import odometer_evidence
+from portugal_costs import electric_scenario
+from document_specs import FIELDS as DOCUMENT_FIELDS, BUDGET_FIELDS, ELECTRIC_FIELDS, IMPORT_FIELDS
 
 BG='#0A1423'; CARD='#142439'; LINE='#29415A'; INK='#F4F8FC'; MUTED='#AABCD0'; TEAL='#5EE8D2'; AMBER='#F5C778'; RED='#FFA0A1'
 W=1080; M=48; MAX_H=7800
@@ -190,13 +193,18 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
             if e.get('photos'): ar.append(row('Fotos indicadas',e['photos']))
         for e in a.get('sales',[]): ar.append(row(join(date_label(e.get('date')),e.get('platform')),join(e.get('status'),str(e['price'])+' (moeda não confirmada)' if e.get('price') is not None else '')))
         add('Leilões e danos declarados',ar,'Danos declarados em leilão; não equivalem a sinistro confirmado.')
-    web=history.get('vin_web') or {}; wr=[]
+    web=history.get('vin_web') or {}; wr=[]; web_prices=set()
     if web.get('status')=='ok':
         for e in web.get('records',[]):
             if e.get('category') not in ('Leilão','Anúncio'): continue
             details=join('Lote '+value(e.get('lot')) if value(e.get('lot')) else '',num(e['km'])+' km · declarados' if type(e.get('km'))==int else '', num(e['price_eur'])+' € · anunciados' if type(e.get('price_eur'))==int else '', 'Dano declarado: '+value(e['damage']) if value(e.get('damage')) else '')
             if details: wr.append(row(join(e['category'],date_label(e.get('date'))),details))
+            stamp = hs.day(e.get('date'))
+            if e['category'] == 'Anúncio' and stamp and type(e.get('price_eur')) is int and e['price_eur'] > 0:
+                web_prices.add((date.fromisoformat(stamp), e['price_eur']))
         add('Registos públicos por VIN',wr,'Correspondências textuais; não certificam venda, sinistro ou quilometragem.')
+        if wr and len(web_prices) >= 2 and len(web_prices) == len({stamp for stamp, _ in web_prices}):
+            out[-1]['price_chart'] = ('price', sorted(web_prices))
     stats=hs.mot_summary(mot)
     if stats and stats['tests']:
         mr=[row('Inspeções',stats['tests']),row('Aprovações',stats['passed']),row('Reprovações',stats['failed'])]
@@ -285,10 +293,30 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
             row(purchase_intel.LABELS[k], value(decoded_specs[k]) + purchase_intel.UNITS.get(k, ''))
             for k in electric_keys if value(decoded_specs.get(k))
         ], 'Fonte NHTSA vPIC. Confirma a versão, a capacidade utilizável e o carregamento com o fabricante.')
-    if history.get('document_specs'):
-        add('Ficha técnica documental', history['document_specs'], 'Campos associados pelo utilizador. Confirma no original.')
+    document_rows = history.get('document_specs', [])
+    import_labels = {DOCUMENT_FIELDS[key][0] for key in IMPORT_FIELDS}
+    registration = [row for row in document_rows if row[0] in import_labels]
+    budget_labels = {DOCUMENT_FIELDS[key][0] for key in BUDGET_FIELDS}
+    electric_labels = {DOCUMENT_FIELDS[key][0] for key in ELECTRIC_FIELDS}
+    electric_document_rows = [row for row in document_rows if row[0] in electric_labels]
+    other_document_rows = [row for row in document_rows if row[0] not in import_labels | budget_labels | electric_labels]
+    add('Ficha técnica documental', other_document_rows, 'Campos associados pelo utilizador. Confirma no original.')
+    add('Proveniência e matrícula', registration,
+        'Dados de documentos associados. País de proveniência refere-se à origem declarada, não ao fabrico.')
+    add('Bateria e carregamento · dados documentais', electric_document_rows,
+        'Especificações dos documentos associados. O SoH exige uma medição própria.')
+    add('Carregamento · estimativa anual', electric_scenario(electric_document_rows),
+        'Cenário de 15 000 km elétricos/ano, com consumo homologado. Perdas de carregamento e taxas fixas excluídas.')
+    add('Orçamento de importação', history.get('import_budget', []),
+        'Estimativa a partir do preço pedido e dos montantes dos documentos associados. Confirma o ISV e o IVA aplicáveis com a AT.')
+    add('Inspeções documentais', history.get('document_inspections', []),
+        'Resultados declarados nos relatórios associados. Confirma a validade no original.')
     if history.get('battery_rows'):
         add('Bateria · SoH documental', history['battery_rows'], 'Confirma o relatório e o método de medição.')
+    add('Cruzamento da quilometragem', odometer_evidence.reconcile(analysis, history, photos),
+        'Leituras documentais e valores de anúncios têm graus de confirmação diferentes.')
+    european_market = history.get('european_market') or {}
+    add('Comparáveis europeus · anúncios', european_market.get('rows', []), european_market.get('note', ''))
     if history.get('purchase_review'):
         for title, rows, note in evidence_report.sections(history['purchase_review']):
             add(title, rows, note)
@@ -449,6 +477,11 @@ def compact_blocks(items):
         if block['title'] in ('Validação técnica', 'Divergências de identificação', 'Divergências nos dados')
         for label, _ in block['rows']
     )
+    documented = {text for block in items if block['title'] == 'Ficha técnica documental'
+                  for label, text in block['rows'] if label == 'Cilindrada'}
+    documented_displacement = (next(iter(documented)) if len(documented) == 1 else '')
+    if not re.fullmatch(r'[1-9][0-9]{0,4} cm³', documented_displacement):
+        documented_displacement = ''
     compact = []
     for block in items:
         title = block['title']
@@ -456,10 +489,16 @@ def compact_blocks(items):
             continue
         rows = block['rows']
         if title == 'Ficha técnica':
-            rows = [(label, 'Por confirmar no DUA' if disputed_displacement and label == 'Cilindrada' else text)
-                    for label, text in rows
-                    if label != 'Versão possível'
-                    and (label != 'Potência (kW)' or not any(k == 'Potência' for k, _ in rows))]
+            has_power = any(label == 'Potência' for label, _ in rows)
+            rows = [(label, text) for label, text in rows if label != 'Versão possível'
+                    and (label != 'Potência (kW)' or not has_power)]
+            for index, (label, text) in enumerate(rows):
+                if label != 'Cilindrada':
+                    continue
+                if documented_displacement:
+                    rows[index] = (label, documented_displacement + ' · Documento associado')
+                elif disputed_displacement or documented:
+                    rows[index] = (label, 'Por confirmar no DUA')
         elif title == 'Custos estimados' and any(label == '6 L/100 km' for label, _ in rows):
             rows = [(label, text) for label, text in rows if label not in ('5 L/100 km', '8 L/100 km')]
         elif title == 'Avaliação de compra':
@@ -474,7 +513,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'european_market',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')

@@ -9,6 +9,7 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 import vehicle_photos as vp
 import research_plan
+from research_metrics import credited
 from country_router import european_domains
 
 VIN = re.compile(r'[A-HJ-NPR-Z0-9]{17}', re.ASCII)
@@ -125,10 +126,10 @@ def lookup(vin):
     if not vp.enabled():
         return {'status':'disabled','records':[]}
     status, data = _search(f'"{vin}"')
+    attempts = [{'source': 'Pesquisa internacional', 'status': status, 'credits': credited(data)}]
     if status != 'ok':
-        return {'status':status,'records':[]}
+        return {'status': status, 'records': [], 'attempts': attempts}
     records = extract(data, vin)
-    attempts = [{'source':'Pesquisa internacional','status':'ok'}]
     try:
         extra = min(3, max(0, int(os.getenv('CARBOT_VIN_EXTRA_SEARCHES', '0'))))
     except ValueError:
@@ -145,7 +146,7 @@ def lookup(vin):
         for code in research_plan.plan(hints)[:extra]:
             country, terms = research_plan.MARKETS[code]
             state, payload = _search(f'"{vin}" {terms}', country)
-            attempts.append({'source':country,'status':state})
+            attempts.append({'source': country, 'status': state, 'credits': credited(payload)})
             if state != 'ok':
                 break
             for item in extract(payload, vin):

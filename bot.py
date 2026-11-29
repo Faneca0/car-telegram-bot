@@ -45,7 +45,10 @@ import investigation_pt
 import purchase_intel
 import clean_dashboard
 import evidence_report
+import research_metrics
+import eu_market
 import document_specs
+from foreign_history import DOCUMENT_SOURCES, inspection_label, inspection_rows, defect_counts, DEFECT_LABELS
 import pdf_report
 from visual_report import render_dashboard, format_sections, section_map, summary_text
 import io
@@ -355,7 +358,7 @@ def _read_events(events):
                 meta = json.loads(details[len(META_PREFIX):])
                 if not isinstance(meta, dict) or meta.get("mileage_kind") != "odometer":
                     raise ValueError
-                for field in ("vin", "plate", "page", "source_hash", "method", "mileage_kind", "unit"):
+                for field in ("vin", "plate", "page", "source_hash", "method", "mileage_kind", "unit", "inspection_defects"):
                     if field in meta:
                         event[field] = meta[field]
                 event["verified"] = False
@@ -395,6 +398,9 @@ def _store_candidates(key, events, kind, identifier, source_default):
             skipped += 1
             continue
         meta = {k: event[k] for k in ("vin", "plate", "page", "source_hash", "method") if k in event}
+        defects = defect_counts(event)
+        if defects:
+            meta['inspection_defects'] = defects
         meta.update(mileage_kind="odometer", unit="km", details=str(event.get("details") or "")[:1000])
         add_event(key, day, str(event.get("type") or "Registo")[:100], km, source,
                   META_PREFIX + json.dumps(meta, ensure_ascii=False), reliability="baixa")
@@ -507,14 +513,17 @@ async def _plate_provider(context, identifier):
     return result
 
 
-async def _research_plate(context, selected):
+async def _research_plate(context, selected, *, run_metrics=None):
     """Private bounded RAM cache, keyed by complete identity. No raw pages stored."""
     if not _session_active(context) or _active(context)!=selected: return {}
     now=time.monotonic()
     cache=context.user_data.get('plate_research_cache') or {}
     cache={k:v for k,v in cache.items() if 0<=now-v[0]<900}
     context.user_data['plate_research_cache']=cache
-    if selected in cache: return cache[selected][1]
+    if selected in cache:
+        if run_metrics is not None:
+            run_metrics['plate_cached'] = True
+        return cache[selected][1]
     try:
         result=await asyncio.to_thread(vehicle_photos.collect,selected[1])
     except Exception as exc:
@@ -533,6 +542,8 @@ async def _research_plate(context, selected):
 async def _report(msg, context, kind, identifier, key):
     selected=(kind,identifier,key)
     photos={}
+    started = time.monotonic()
+    run_metrics = {}
     if kind == 'UK':
         if OWNER_ID <= 0 or key != _record_key(OWNER_ID, kind, identifier) or not _session_active(context):
             await _reply(msg, 'Consulta DVSA reservada ao proprietário autenticado.')
@@ -541,6 +552,7 @@ async def _report(msg, context, kind, identifier, key):
         cache_key = ('UK', identifier)
         if cache and cache[0] == cache_key and time.monotonic() - cache[1] < 600 and hs.flag('DVSA_ENABLED') and hs.flag('CONNECTORS_ALLOW_EXTERNAL', '1'):
             mot = cache[2]
+            run_metrics['vin_cached'] = True
         else:
             mot = await asyncio.to_thread(hs.mot_registration_lookup, identifier)
             context.user_data['history_session'] = (cache_key, time.monotonic(), mot)
@@ -568,7 +580,7 @@ async def _report(msg, context, kind, identifier, key):
         # Public plate research precedes international VIN calls. Only a VIN
         # independently found in a listing and locally corroborated may join them.
         if kind=='PLATE' and owner and vehicle_photos.enabled():
-            photos=await _research_plate(context,selected)
+            photos=await _research_plate(context,selected,run_metrics=run_metrics)
             if not _session_active(context) or _active(context)!=selected: return
             public_vin, public_conflict=investigation_pt.resolve_public_vin(photos,provider,vin)
             if public_conflict or (vin and public_vin and vin!=public_vin):
@@ -581,6 +593,7 @@ async def _report(msg, context, kind, identifier, key):
         memo={k:v for k,v in memo.items() if 0<=now-v[0]<600}
         context.user_data['vin_research_cache']=memo
         if cache_key in memo:
+            run_metrics['vin_cached'] = True
             history=memo[cache_key][1]
         else:
             try:
@@ -622,6 +635,12 @@ async def _report(msg, context, kind, identifier, key):
     measurements = []
     if kind != 'UK' and not history.get('identity_conflict'):
         history['document_specs'] = document_specs.display(stored)
+        history['document_inspections'] = inspection_rows(all_events)
+        declared_profile = (vehicle or {}).get(PROFILE) or {}
+        history['import_budget'] = document_specs.import_budget(
+            history['document_specs'], declared_profile.get('price'),
+            (history.get('vin_web') or {}).get('records', ()),
+        )
     if not history.get('identity_conflict'):
         for event in stored if kind != 'UK' else []:
             if event.get('event_type') == 'SoH documental':
@@ -673,6 +692,12 @@ async def _report(msg, context, kind, identifier, key):
         return
     review = evidence_report.assessment(result, history, photos, provider, report)
     history['purchase_review'] = review
+    if kind != 'UK' and os.getenv('CARBOT_MARKET_CATALOGUE') and not history.get('identity_conflict'):
+        market_vehicle, market_basis = evidence_report.market_input(vehicle or {}, result, history, profile_key=PROFILE)
+        european_market = await asyncio.to_thread(eu_market.compare, market_vehicle)
+        if european_market.get('status') == 'ok':
+            european_market['note'] = ' · '.join(filter(None, (market_basis, european_market.get('note'))))
+        history['european_market'] = european_market
     try:
         # Prefer real OCR-matched photos within the photo section. The header
         # uses a clearly labelled catalogue photo only when no such photo exists.
@@ -692,17 +717,23 @@ async def _report(msg, context, kind, identifier, key):
             protected = (provider or {}).get('status') == 'ok'
             if protected:
                 pdf_blocks = clean_dashboard.independent_pdf_blocks(result, history, photos)
-                export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
                 export_photos = [picture for block in pdf_blocks for picture in block['images']]
                 export_pages = []
             else:
                 pdf_blocks = clean_dashboard.blocks(fields, result, report, provider, history, photos)
-                export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
                 export_photos = []
                 export_pages = pages[:12]
+            pdf_blocks.append({
+                'title': 'Medição da consulta',
+                'rows': research_metrics.dossier_rows(time.monotonic() - started, result, history, photos, **run_metrics),
+                'note': 'Tempo a partir da elaboração do dossiê até ao envio do painel. O consumo indica apenas créditos comunicados pela Tavily. A associação real das fotografias requer confirmação.',
+            })
+            export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
             context.user_data['pdf_snapshot'] = {
                 'selected': selected, 'created': time.monotonic(),
                 'report': export_text, 'pages': export_pages, 'photos': export_photos,
+                'prices': pdf_report.chart_series(pdf_blocks, 'price'),
+                'mileage': pdf_report.chart_series(pdf_blocks, 'km'),
             }
     except Exception as exc:
         logger.warning("Dossiê visual indisponível: %s", type(exc).__name__)
@@ -1124,6 +1155,10 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply(msg, f"{len(events)} leituras candidatas. Nenhum registo guardado: seleciona VIN ou matrícula e reenvia o PDF.")
         return
     kind, identifier, key = selected
+    foreign = any(e.get('source') in DOCUMENT_SOURCES for e in events)
+    if kind != 'VIN' and foreign:
+        await _reply(msg, 'Seleciona o VIN do próprio veículo e reenvia o relatório estrangeiro.')
+        return
     if any(not _identity_ok(e, kind, identifier) for e in events):
         await _reply(msg, "Identidade incompatível ou ambígua no PDF. Não foi associado ao veículo.")
         return
@@ -1147,16 +1182,27 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not specs and not measurement and not usable and not doc_evidence['mentions'] and not doc_evidence['vin']:
         await _reply(msg, "Nenhuma leitura real com data utilizável ou menção documental com identidade coincidente foi encontrada. Não foram acrescentados registos.")
         return
-    preview = "\n".join(f"{_event_date(e)} — {e['mileage']:,} km (pág. {e.get('page', '?')})".replace(",", " ") for e in usable[:15])
+    limit = 60 if foreign else 15
+    preview_rows = []
+    for event in usable[:limit]:
+        reading = f"{_event_date(event)} — {event['mileage']:,} km".replace(',', ' ')
+        status = inspection_label(event)
+        if status:
+            reading += f" · {event['source']}: {status} (indicado no documento)"
+        counts = defect_counts(event)
+        if counts:
+            reading += ' · ' + ', '.join(f'{DEFECT_LABELS[code]}: {count}' for code, count in counts.items())
+        preview_rows.append(f"{reading} (pág. {event.get('page', '?')})")
+    preview = '\n'.join(preview_rows)
     if usable:
-        await _reply(msg, f"Leituras candidatas para {identifier}:\n{preview}" + (f"\nMais {len(usable)-15} leituras." if len(usable)>15 else "") + "\nConfirma no original; não são leituras verificadas.")
+        await _reply(msg, f"Leituras candidatas para {identifier}:\n{preview}" + (f"\nMais {len(usable)-limit} leituras." if len(usable)>limit else "") + "\nConfirma no original; não são leituras verificadas.")
     if doc_evidence['mentions']:
         await _reply(msg,"Menções encontradas (não comprovam ocorrências):\n"+"\n".join(f"• {e['label']} — {e['date'] or 'sem data'}" for e in doc_evidence['mentions']))
     if doc_evidence['vin']:
         await _reply(msg,"VIN encontrado no mesmo documento: "+doc_evidence['vin']+". Confirma que corresponde ao veículo antes de associar.")
     # Evita guardar texto integral ou bytes na memória de confirmações.
-    if len(usable) > 15:
-        await _reply(msg, "Divide o PDF em documentos com até 15 leituras para poderes confirmar todas.")
+    if len(usable) > limit:
+        await _reply(msg, f"Para associar este PDF, cada excerto precisa da identificação e de até {limit} leituras para confirmação.")
         return
     token = _pending(context, update.effective_user.id, {"kind": "pdf", "selected": selected, "events": usable, "source": name, "doc_evidence": doc_evidence})
     await msg.reply_text(f"Associar os dados candidatos do documento a {identifier}?",
@@ -1175,7 +1221,8 @@ async def pdf_cmd(update, context):
         return
     try:
         data = await asyncio.to_thread(pdf_report.render_pdf, selected[1], snapshot['report'], snapshot['pages'],
-                                       photos=snapshot.get('photos', ()))
+                                       photos=snapshot.get('photos', ()), prices=snapshot.get('prices', ()),
+                                       mileage=snapshot.get('mileage', ()))
     except (ValueError, OSError, ImportError):
         await _reply(update.message, 'Exportação PDF indisponível. Tenta novamente após gerar o relatório.')
         return
