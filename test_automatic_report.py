@@ -15,6 +15,7 @@ class Tests(unittest.TestCase):
             self.assertIn('Não verificados automaticamente',text); self.assertFalse(fields)
     @patch('automatic_report._recall_summary',return_value='Consulta EUA; não confirma aplicação ao VIN.')
     @patch('automatic_report.estimate_market',return_value={'found':True,'low':7990,'median':8300,'high':9980,'comps':5,'rough':True})
+    @patch.dict('os.environ', {'CONNECTORS_ALLOW_EXTERNAL': '1'})
     def test_complete(self, market, recall):
         profile=parse_profile(['Renault','Clio','2015','118000','8900','1.5 dCi'])
         text, fields=build_auto_report('AB-12-CD','PLATE',{PROFILE:profile},analyze_detailed([]),[])
@@ -29,6 +30,7 @@ class Tests(unittest.TestCase):
         self.assertIn('Divergência',text); market.assert_not_called(); recall.assert_not_called()
     @patch('automatic_report._recall_summary',side_effect=ValueError('invalid'))
     @patch('automatic_report.estimate_market',side_effect=ValueError('invalid'))
+    @patch.dict('os.environ', {'CONNECTORS_ALLOW_EXTERNAL': '1'})
     def test_partial_failure(self, market, recall):
         profile=parse_profile(['Renault','Clio','2015','118000'])
         text,_=build_auto_report('AB-12-CD','PLATE',{PROFILE:profile},analyze_detailed([]),[])
@@ -40,11 +42,13 @@ class Tests(unittest.TestCase):
         self.assertIsNone(parse_profile(['Renault','Clio','-','-','-'])['km'])
     @patch('automatic_report._recall_summary',return_value='Nota')
     @patch('automatic_report.estimate_market',return_value={'found':False,'comps':0})
+    @patch.dict('os.environ', {'CONNECTORS_ALLOW_EXTERNAL': '1'})
     def test_use_recent_document(self, market, recall):
         analysis=analyze_detailed([]); analysis['timeline']=[{'date':date.today().isoformat(),'mileage':120000,'verified':False}]
         text,_=build_auto_report('AB-12-CD','PLATE',{'make':'Renault','model':'Clio','year':'2015'},analysis,[])
         market.assert_called_once_with('Renault','Clio',2015,120000); self.assertIn('não necessariamente a atual',text)
     @patch('local_ai.requests.Session')
+    @patch.dict('os.environ', {'LOCAL_AI_ENABLED': '1'})
     def test_stream(self, session):
         response=session.return_value.__enter__.return_value.post.return_value.__enter__.return_value
         response.status_code=200
@@ -52,10 +56,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(local_ai.ask_local('test',{}),'OK')
         self.assertTrue(session.return_value.__enter__.return_value.post.call_args.kwargs['json']['stream'])
     @patch('local_ai.requests.Session')
+    @patch.dict('os.environ', {'LOCAL_AI_ENABLED': '1'})
     def test_404(self, session):
         response=session.return_value.__enter__.return_value.post.return_value.__enter__.return_value; response.status_code=404
         with self.assertRaisesRegex(AnalyzerError,'não encontrado'):local_ai.ask_local('test',{})
     @patch('local_ai.requests.Session')
+    @patch.dict('os.environ', {'LOCAL_AI_ENABLED': '1'})
     def test_incomplete(self, session):
         response=session.return_value.__enter__.return_value.post.return_value.__enter__.return_value; response.status_code=200
         response.iter_lines.return_value=[b'{"message":{"content":"test"},"done":false}']

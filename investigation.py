@@ -123,17 +123,20 @@ def search_links(identifier):
 
 
 def ownership_cost(parts):
+    electric = bool(parts and parts[0].casefold().startswith('eletrico '))
+    if electric:
+        parts = [parts[0].split(None, 1)[1], *parts[1:]]
     if len(parts)!=5:
-        raise ValueError('Formato: /custo km/ano | litros/100km | €/litro | IUC/ano | manutenção/ano')
+        raise ValueError('Formato: /custo km/ano | litros/100km | €/litro | IUC/ano | manutenção/ano. Para um elétrico, começa por /custo eletrico km/ano e usa kWh/100 km e €/kWh.')
     try:
         if any(not re.fullmatch(r'[0-9]{1,7}(?:[.,][0-9]{1,3})?',p) for p in parts):
             raise ValueError
         km,consumption,price,tax,maintenance=[Decimal(p.replace(',','.')) for p in parts]
-        if not (0<=km<=200000 and 0<consumption<=50 and 0<price<=10 and 0<=tax<=20000 and 0<=maintenance<=100000):
+        if not (0<=km<=200000 and 0<consumption<=(100 if electric else 50) and 0<price<=10 and 0<=tax<=20000 and 0<=maintenance<=100000):
             raise ValueError
     except (ValueError,InvalidOperation):
         raise ValueError('Valores inválidos. Usa números positivos e decimais sem separador de milhares.') from None
     fuel=km*consumption*price/100
     total=fuel+tax+maintenance
     euros=lambda n: f'{n:,.2f}'.replace(',',' ').replace('.',',')+' €'
-    return '\n'.join(['Estimativa de custos — valores fornecidos por ti',f'Combustível/ano: {euros(fuel)}',f'IUC/ano: {euros(tax)}',f'Manutenção/ano: {euros(maintenance)}',f'Total/ano: {euros(total)}',f'Média/mês: {euros(total/12)}','Não inclui seguro, financiamento, portagens, desvalorização ou reparações não previstas. Não é cálculo fiscal oficial.'])
+    return '\n'.join(['Estimativa de custos — valores fornecidos por ti',f'{"Carregamento" if electric else "Combustível"}/ano: {euros(fuel)}',f'IUC/ano: {euros(tax)}',f'Manutenção/ano: {euros(maintenance)}',f'Total/ano: {euros(total)}',f'Média/mês: {euros(total/12)}','Não inclui seguro, financiamento, portagens, desvalorização ou reparações não previstas. Não é cálculo fiscal oficial.'])

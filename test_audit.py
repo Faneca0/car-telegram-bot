@@ -89,11 +89,13 @@ class Core(unittest.TestCase):
         get.return_value={'Results':[{'VIN':'WRONG','ErrorCode':'0','Make':'HONDA'}]}
         with self.assertRaises(c.ConnectorError): c._decode_vin(VIN)
     @patch('connectors._get_json')
+    @patch.dict('os.environ', {'CONNECTORS_ALLOW_EXTERNAL': '1'})
     def test_market_pipeline(self,get):
         get.side_effect=[{'makes':['Renault']},{'models':['Clio']},{'found':True,'comps':5,'low':7990,'median':8300,'high':9980,'rough':False}]
         self.assertEqual(c.estimate_market('renault','clio',2015,118000)['median'],8300); self.assertEqual(get.call_count,3)
         self.assertEqual(c.estimate_market('Renault','Clio',2015,118000)['median'],8300); self.assertEqual(get.call_count,3)
     @patch('connectors._get_json')
+    @patch.dict('os.environ', {'CONNECTORS_ALLOW_EXTERNAL': '1'})
     def test_market_bad_prices(self,get):
         get.side_effect=[{'makes':['Renault']},{'models':['Clio']},{'found':True,'comps':5,'low':9999,'median':8300,'high':9980}]
         with self.assertRaises(c.ConnectorError): c.estimate_market('Renault','Clio',2015,118000)
@@ -106,6 +108,7 @@ class Core(unittest.TestCase):
         c.run_all_connectors('VIN',VIN); get.assert_not_called()
         with self.assertRaises(c.ConnectorError): c.estimate_market('Renault','Clio',2015,118000)
     @patch('automatic_report._recall_summary',return_value='Consulta nova')
+    @patch.dict('os.environ', {'CONNECTORS_ALLOW_EXTERNAL': '1'})
     def test_old_recall_not_reused_for_new_profile(self,recall):
         profile=ar.parse_profile(['Renault','Clio','2015','118000'])
         with patch('automatic_report.estimate_market',return_value={'found':False,'comps':0}):

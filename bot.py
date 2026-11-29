@@ -44,6 +44,9 @@ import listing_history
 import investigation_pt
 import purchase_intel
 import clean_dashboard
+import evidence_report
+import document_specs
+import pdf_report
 from visual_report import render_dashboard, format_sections, section_map, summary_text
 import io
 from investigation import rdw_lookup, rdw_report, ownership_cost
@@ -104,7 +107,7 @@ async def _authorized(update):
 def _lock_session(context):
     # Mantém os históricos persistentes e o limite de tentativas de login.
     for key in ("auth_last_activity", "auth_wait_until", "active_vehicle",
-                "extra_context", "pending", "ai_opt_in", "declared_specs", "plate_lookup_session", "report_view", "history_session", "photo_search_session", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
+                "extra_context", "pending", "ai_opt_in", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
         context.user_data.pop(key, None)
 
 
@@ -276,6 +279,7 @@ def _select(context, user_id, kind, identifier):
         context.user_data.pop("extra_context", None)
         context.user_data.pop("declared_specs", None)
         context.user_data.pop("report_view", None)
+        context.user_data.pop("pdf_snapshot", None)
         context.user_data.pop("history_session", None)
         context.user_data.pop("photo_search_session", None)
         context.user_data.pop("pending", None)
@@ -615,6 +619,21 @@ async def _report(msg, context, kind, identifier, key):
     if not _session_active(context) or _active(context) != selected:
         return
     history=dict(history or {})
+    measurements = []
+    if kind != 'UK' and not history.get('identity_conflict'):
+        history['document_specs'] = document_specs.display(stored)
+    if not history.get('identity_conflict'):
+        for event in stored if kind != 'UK' else []:
+            if event.get('event_type') == 'SoH documental':
+                match = re.fullmatch(r'(\d{1,3}(?:\.\d{1,2})?)%', event.get('details') or '')
+                stamp = hs.day(event.get('event_date'))
+                if match and stamp and 0 <= float(match.group(1)) <= 100:
+                    measurements.append((stamp, match.group(1)))
+    if measurements:
+        stamp = max(day for day, _ in measurements)
+        values = {value for day, value in measurements if day == stamp}
+        history['battery_rows'] = [(stamp, f'{next(iter(values))}% · Medição indicada em documento associado pelo utilizador')
+                                   if len(values) == 1 else (stamp, 'Medições divergentes na mesma data. Confirma o original.')]
     # Only user-entered observations are retained indefinitely. No protected provider records.
     try:
         history['personal_observations']=await _db(purchase_intel.observations,key)
@@ -649,8 +668,11 @@ async def _report(msg, context, kind, identifier, key):
                 fields[field]=decoded['specs'][field]
 
     context.user_data.pop("report_view", None)
+    context.user_data.pop("pdf_snapshot", None)
     if not _session_active(context) or _active(context) != selected:
         return
+    review = evidence_report.assessment(result, history, photos, provider, report)
+    history['purchase_review'] = review
     try:
         # Prefer real OCR-matched photos within the photo section. The header
         # uses a clearly labelled catalogue photo only when no such photo exists.
@@ -666,6 +688,22 @@ async def _report(msg, context, kind, identifier, key):
             picture = io.BytesIO(png); picture.name = f"carbot_{i}.png"
             caption = f"CarBot · {identifier}" + (f" · {i}/{len(pages)}" if len(pages)>1 else "")
             await msg.reply_photo(photo=picture, caption=caption, read_timeout=35, write_timeout=35)
+        if _session_active(context) and _active(context) == selected:
+            protected = (provider or {}).get('status') == 'ok'
+            if protected:
+                pdf_blocks = clean_dashboard.independent_pdf_blocks(result, history, photos)
+                export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
+                export_photos = [picture for block in pdf_blocks for picture in block['images']]
+                export_pages = []
+            else:
+                pdf_blocks = clean_dashboard.blocks(fields, result, report, provider, history, photos)
+                export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
+                export_photos = []
+                export_pages = pages[:12]
+            context.user_data['pdf_snapshot'] = {
+                'selected': selected, 'created': time.monotonic(),
+                'report': export_text, 'pages': export_pages, 'photos': export_photos,
+            }
     except Exception as exc:
         logger.warning("Dossiê visual indisponível: %s", type(exc).__name__)
         await _reply(msg, "Não foi possível enviar o painel. Usa /relatorio para repetir.")
@@ -730,7 +768,7 @@ async def invite_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def new_cmd(update, context):
     if await _allowed(update, context):
-        for key in ("active_vehicle", "extra_context", "pending", "declared_specs", "plate_lookup_session", "report_view", "history_session", "photo_search_session", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
+        for key in ("active_vehicle", "extra_context", "pending", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
             context.user_data.pop(key, None)
         await _reply(update.message, "Seleção e notas limpas. O histórico persistente não foi eliminado. Envia outro VIN ou matrícula.")
 
@@ -884,7 +922,8 @@ async def delete_observations_cmd(update,context):
     if not selected or context.args!=['CONFIRMAR']:
         await _reply(update.effective_message,'Para apagar as observações pessoais e o arquivo adicional do veículo selecionado: /apagarregistos CONFIRMAR'); return
     count=await _db(purchase_intel.delete_observations,selected[2])
-    await _reply(update.effective_message,f'{count} registos pessoais e de arquivo adicional apagados.')
+    context.user_data.pop('pdf_snapshot', None)
+    await _reply(update.effective_message,f'{count} registos pessoais, dados técnicos documentais e elementos do arquivo adicional apagados.')
 
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1095,7 +1134,17 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         linked=(old or {}).get('independent_vin_v5')
         if linked and (doc_evidence.get('vin') not in (None,linked) or any(e.get('vin') not in (None,linked) for e in events)):
             await _reply(msg,'VIN do documento divergente do VIN já associado; documento não guardado.'); return
-    if not usable and not doc_evidence['mentions'] and not doc_evidence['vin']:
+    specs = document_specs.extract(result['full_text'], kind, identifier)
+    if specs:
+        doc_evidence['specs'] = specs
+        await _reply(msg, 'Campos técnicos encontrados no documento:\n' + '\n'.join(
+            f'{document_specs.FIELDS[key][0]} · {value}' for key, value in specs.items()
+        ))
+    measurement = evidence_report.battery_measurement(result['full_text'], kind, identifier, doc_evidence)
+    if measurement:
+        doc_evidence['battery_measurement'] = measurement
+        await _reply(msg, f"SoH medido indicado no PDF: {measurement['percent']:g}% em {measurement['date']}. Confirma a medição no original antes de associar.")
+    if not specs and not measurement and not usable and not doc_evidence['mentions'] and not doc_evidence['vin']:
         await _reply(msg, "Nenhuma leitura real com data utilizável ou menção documental com identidade coincidente foi encontrada. Não foram acrescentados registos.")
         return
     preview = "\n".join(f"{_event_date(e)} — {e['mileage']:,} km (pág. {e.get('page', '?')})".replace(",", " ") for e in usable[:15])
@@ -1110,8 +1159,28 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply(msg, "Divide o PDF em documentos com até 15 leituras para poderes confirmar todas.")
         return
     token = _pending(context, update.effective_user.id, {"kind": "pdf", "selected": selected, "events": usable, "source": name, "doc_evidence": doc_evidence})
-    await msg.reply_text(f"Associar as leituras e menções candidatas, e o VIN quando indicado, a {identifier}?",
+    await msg.reply_text(f"Associar os dados candidatos do documento a {identifier}?",
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Associar", callback_data=f"save:{token}"), InlineKeyboardButton("Cancelar", callback_data=f"cancel:{token}")]]))
+
+
+async def pdf_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    snapshot = context.user_data.get('pdf_snapshot')
+    selected = _active(context)
+    if (not snapshot or not selected or snapshot['selected'] != selected
+            or selected[2] != _record_key(update.effective_user.id, *selected[:2])
+            or time.monotonic() - snapshot.get('created', 0) >= PENDING_TTL):
+        await _reply(update.message, 'Usa /relatorio para gerar um dossiê antes de exportar o PDF.')
+        return
+    try:
+        data = await asyncio.to_thread(pdf_report.render_pdf, selected[1], snapshot['report'], snapshot['pages'],
+                                       photos=snapshot.get('photos', ()))
+    except (ValueError, OSError, ImportError):
+        await _reply(update.message, 'Exportação PDF indisponível. Tenta novamente após gerar o relatório.')
+        return
+    if _session_active(context) and _active(context) == selected:
+        await update.message.reply_document(document=io.BytesIO(data), filename=pdf_report.filename(selected[1]))
 
 
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1125,7 +1194,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         snapshot = context.user_data.get("report_view")
         if (not query.message or not snapshot or snapshot["selected"] != _active(context)
                 or snapshot["selected"][2] != _record_key(query.from_user.id, *snapshot["selected"][:2])
-                or not hmac.compare_digest(snapshot["token"], view.group(1))):
+                or not hmac.compare_digest(snapshot.get("token", ""), view.group(1))):
             await query.answer("Dossiê expirado. Usa /relatorio.", show_alert=True)
             return
         await query.answer()
@@ -1171,14 +1240,29 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         kind, identifier, key = pending["selected"]
         await query.edit_message_text("A associar leituras candidatas...")
+        evidence = pending.get('doc_evidence') or {}
+        linked = evidence.get('vin')
+        if linked and kind == 'PLATE':
+            old, _ = await _db(get_vehicle_data, key)
+            if (old or {}).get('independent_vin_v5') not in (None, linked):
+                await _reply(query.message, 'VIN divergente do já associado. Documento não guardado.')
+                return
         saved, skipped = await _db(_store_candidates, key, pending["events"], kind, identifier, pending["source"])
-        evidence=pending.get('doc_evidence') or {}
-        linked=evidence.get('vin')
         if linked and kind=='PLATE':
             old,_=await _db(get_vehicle_data,key)
             if (old or {}).get('independent_vin_v5') in (None,linked):
                 await _db(upsert_vehicle,key,{'independent_vin_v5':linked})
             else: await _reply(query.message,'VIN diferente do já associado; associação anterior mantida.')
+        for field, value in evidence.get('specs', {}).items():
+            await _db(add_event, key, None, 'Ficha documental: ' + field, None,
+                      pending['source'], value, reliability='baixa')
+        measurement = evidence.get('battery_measurement')
+        if measurement:
+            old, _ = await _db(get_vehicle_data, key)
+            current_vin = identifier if kind == 'VIN' else (old or {}).get('independent_vin_v5')
+            if current_vin == measurement['linked_vin']:
+                await _db(add_event, key, measurement['date'], 'SoH documental', None,
+                          pending['source'], f"{measurement['percent']:g}%", reliability='baixa')
         for item in evidence.get('mentions',[]):
             if item.get('label') in hs.DOC_TYPES:
                 await _db(add_event,key,item.get('date'),'Menção documental: '+item['label'],None,pending['source'],'Menção extraída localmente e confirmada para associação pelo utilizador; ocorrência não verificada.',reliability='baixa')
@@ -1219,7 +1303,7 @@ def main():
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))

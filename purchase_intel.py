@@ -26,7 +26,11 @@ def decode(vin):
 
 
 LABELS={'make':'Marca','model':'Modelo','year':'Ano-modelo','fuel':'Combustível','engine_code':'Código do motor','engine_size':'Cilindrada','power_kw':'Potência','power_hp':'Potência','transmission':'Caixa','drive_type':'Tração','doors':'Portas','body_class':'Carroçaria','version':'Versão','series':'Série','seats':'Lotação','plant_country':'País de fabrico','cylinders':'Cilindros','transmission_speeds':'Relações de caixa'}
-UNITS={'engine_size':' cm³','power_kw':' kW','power_hp':' hp'}
+LABELS.update({'wheelbase_mm': 'Distância entre eixos', 'gross_weight_class': 'Classe de peso bruto',
+               'electrification': 'Eletrificação', 'battery_type': 'Tecnologia da bateria',
+               'battery_kwh': 'Capacidade declarada pela vPIC', 'charger_kw': 'Potência de carregamento declarada pela vPIC'})
+UNITS={'engine_size':' cm³','power_kw':' kW','power_hp':' hp',
+       'wheelbase_mm':' mm','battery_kwh':' kWh','charger_kw':' kW'}
 
 def technical_rows(result, baseline):
     """Keep decoder assertions separate; never overwrite or equate model year with registration year."""
@@ -75,6 +79,7 @@ def delete_observations(key):
         else: count=0
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='authorized_vehicle_facts'").fetchone():
             count+=c.execute('DELETE FROM authorized_vehicle_facts WHERE vehicle_key=?',(key,)).rowcount
+        count += c.execute("DELETE FROM events WHERE vin=? AND (event_type='SoH documental' OR event_type LIKE 'Ficha documental: %')", (key,)).rowcount
         return count
 
 

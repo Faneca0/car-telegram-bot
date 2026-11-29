@@ -1,0 +1,30 @@
+name: Testes do CarBot
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Instalar Tesseract e idiomas de OCR
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-eng
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -v
+        env:
+          CONNECTORS_ALLOW_EXTERNAL: '0'
+          LOCAL_AI_ENABLED: '0'

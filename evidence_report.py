@@ -1,0 +1,167 @@
+"""Consolidated evidence for Telegram and PDF without new external lookups."""
+from collections import defaultdict
+from datetime import date
+from urllib.parse import urlsplit
+
+from history_sources import day, clean
+
+
+def chronology(analysis, history, photos):
+    entries = {}
+
+    def add(stamp, event, source, confidence, km=None, price=None):
+        stamp = day(stamp)
+        if stamp and source:
+            entries[(stamp, event, source, confidence, km, price)] = None
+
+    for reading in analysis.get('timeline', []):
+        add(reading.get('date'), 'Odómetro', clean(reading.get('source'), 60),
+            'verificado' if reading.get('verified') else 'candidato', reading.get('mileage'))
+    mot = history.get('mot') or {}
+    for test in mot.get('tests', []):
+        result = {'PASSED': 'Aprovado', 'FAILED': 'Reprovado'}.get(test.get('result'))
+        if result:
+            add(test.get('date'), 'Inspeção ' + result.lower(), 'DVSA MOT',
+                'VIN repetido pela fonte' if mot.get('vin_echo') else 'registo devolvido pela fonte',
+                test.get('km'))
+    for lot in (history.get('auction') or {}).get('lots', []):
+        label = 'Leilão' + (' · ' + lot['damage'] if lot.get('damage') else '')
+        add(lot.get('date'), label, clean(lot.get('platform'), 60), 'declaração do lote')
+    for item in (history.get('vin_web') or {}).get('records', []):
+        source = urlsplit(item.get('url', '')).hostname or ''
+        add(item.get('date'), clean(item.get('category'), 30), source,
+            'menção pública pelo VIN', item.get('km'), item.get('price_eur'))
+    for item in photos.get('listings', []):
+        add(item.get('date'), 'Anúncio', clean(item.get('source'), 60),
+            'valor anunciado', item.get('km'), item.get('price'))
+    return sorted(entries, key=lambda row: row[:4], reverse=True)
+
+
+def battery_measurement(text, kind, identifier, evidence):
+    """Accept only one explicit measured value attached to a uniquely matched VIN."""
+    import re
+    from analyzer import VIN_LABEL, _date
+
+    identified = {m.group(1).upper() for m in VIN_LABEL.finditer(text)}
+    linked = identifier if kind == 'VIN' else evidence.get('vin')
+    if not linked or identified != {linked}:
+        return None
+    measurements = set()
+    for line in text.splitlines():
+        match = re.fullmatch(
+            r'\s*(?:SOH|State of Health|Estado de saúde da bateria)\s+'
+            r'(?:medido|measured)\s*[:=]\s*(\d{1,3}(?:[.,]\d{1,2})?)\s*%\s*',
+            line, re.I,
+        )
+        if match:
+            measurements.add(float(match.group(1).replace(',', '.')))
+    dates = {_date(value) for value in re.findall(
+        r'(?im)^\s*(?:data (?:do teste|da medição)|test date|measurement date)\s*[:=]\s*'
+        r'(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})\s*$', text)}
+    if len(measurements) != 1 or len(dates) != 1:
+        return None
+    value, stamp = next(iter(measurements)), next(iter(dates))
+    if stamp and date(1990, 1, 1) <= stamp <= date.today() and 0 <= value <= 100:
+        return {'linked_vin': linked, 'percent': value, 'date': stamp.isoformat()}
+    return None
+
+
+def assessment(analysis, history, photos, provider=None, report=""):
+    timeline = chronology(analysis, history, photos)
+    rows = []
+    for stamp, event, source, confidence, km, price in timeline[:12]:
+        details = [event, source, confidence]
+        if km is not None:
+            details.append(f'{km:,} km'.replace(',', ' '))
+        if price is not None:
+            details.append(f'{price:,} € anunciados'.replace(',', ' '))
+        rows.append((stamp, ' · '.join(details)))
+    risks = [a['message'] for a in analysis.get('alerts', [])
+             if a['code'] != 'COVERAGE_GAP' and a.get('severity') != 'info'][:4]
+    readings = defaultdict(dict)
+    for stamp, event, source, confidence, km, _ in timeline:
+        if type(km) is int and (event == 'Odómetro' or source == 'DVSA MOT'):
+            # DVSA-derived timeline rows and DVSA inspection rows are the same source.
+            name = 'DVSA MOT' if source.upper().startswith('DVSA') else source
+            readings[stamp].setdefault(name, set()).add(km)
+    divergent = [stamp for stamp, sources in readings.items()
+                 if len(sources) > 1 and len(set.union(*sources.values())) > 1]
+    if divergent:
+        risks.append('Quilometragens diferentes entre fontes na mesma data: ' + ', '.join(divergent[:3]) + '.')
+    if history.get('identity_conflict'):
+        risks.insert(0, 'Identificadores incompatíveis. Confirma a matrícula e o VIN no DUA.')
+    lots = (history.get('auction') or {}).get('lots', [])
+    if any(lot.get('damage') for lot in lots):
+        risks.append('Existe uma declaração de dano num lote. Pede o relatório e inspeciona as zonas indicadas.')
+    if any(record.get('damage') for record in (history.get('vin_web') or {}).get('records', [])):
+        risks.append('Há uma menção pública de dano pelo VIN. Confirma no anúncio original e numa inspeção.')
+    scope = []
+    source_results = [('Identificação PT', provider), ('Anúncios PT', photos)]
+    source_results += [(label, history.get(key)) for key, label in (
+        ('recalls', 'RappelConso'), ('auction', 'Arquivo de leilões'), ('mot', 'DVSA MOT'),
+        ('vin_web', 'Pesquisa internacional por VIN'), ('vpic', 'NHTSA vPIC'),
+    )]
+    statuses = {
+        'ok': 'consulta concluída', 'not_found': 'consulta sem resultados',
+        'partial': 'resultados parciais', 'disabled': 'desativada',
+        'not_configured': 'acesso não configurado', 'quota': 'limite de consultas atingido',
+        'rate': 'limite temporário', 'auth': 'exige acesso autorizado',
+        'unauthorized': 'exige acesso autorizado', 'no_identity': 'sem VIN independente',
+        'identity_conflict': 'identidade divergente', 'limit': 'limite de consultas atingido',
+        'unavailable': 'fonte indisponível', 'invalid_response': 'resposta não validada',
+    }
+    for label, result in source_results:
+        if result:
+            status = statuses.get(result.get('status'), 'estado não apurado')
+            records = [result[key] for key in ('records', 'lots', 'tests', 'listings', 'photos') if key in result]
+            if result.get('status') == 'ok' and records and not any(records):
+                status = 'consulta sem registos utilizáveis'
+            stamp = day(result.get('consulted'))
+            scope.append((label, status + (f' · {stamp}' if stamp else '')))
+    for attempt in (history.get('vin_web') or {}).get('attempts', [])[1:]:
+        scope.append((attempt['source'], statuses.get(attempt['status'], 'estado não apurado')))
+    from visual_report import market_values, section_map
+    market = market_values(report)
+    price = None
+    if market and int(market.group(3)) >= 5 and not history.get('identity_conflict'):
+        for line in section_map(report).get('3', '').splitlines():
+            if line.startswith('Preço pedido:') and ' da faixa.' in line:
+                price = line.removeprefix('Preço pedido: ').rstrip('.') + ' de preços anunciados.'
+                break
+    counts = {
+        'Odómetro verificado': sum(bool(e.get('verified')) for e in analysis.get('timeline', [])),
+        'Inspeções DVSA': len((history.get('mot') or {}).get('tests', [])),
+        'Lotes de arquivo': len(lots),
+        'Fotografias com matrícula coincidente por OCR': len(photos.get('photos', [])),
+    }
+    strengths = [f'{label}: {amount}' for label, amount in counts.items() if amount]
+    agreeing = sum(len(sources) > 1 and len(set.union(*sources.values())) == 1
+                   for sources in readings.values())
+    if agreeing:
+        strengths.append(f'{agreeing} datas com leituras coincidentes entre fontes identificadas.')
+    recommendation = (
+        'Esclarece as divergências antes de negociar.' if risks else
+        'A decisão depende da inspeção independente e da documentação do vendedor.'
+    )
+    return {
+        'timeline': rows, 'risks': risks, 'strengths': strengths, 'sources': scope,
+        'recommendation': recommendation, 'price': price,
+        'coverage': f'{len(timeline)} registos datados consolidados · '
+                    f'{sum(bool(result) and result.get("status") in ("ok", "partial", "not_found") for _, result in source_results)}'
+                    f'/{len(source_results)} fontes incluídas devolveram resposta',
+        'limitations': 'A cobertura depende dos registos acessíveis. Confirma inspeções, manutenção, sinistros, furtos e encargos com o vendedor ou a entidade competente.',
+    }
+
+
+def sections(review):
+    purchase = [('Cobertura', review['coverage'])]
+    purchase.extend(('Evidência disponível', text) for text in review['strengths'])
+    purchase.extend(('A verificar', text) for text in review['risks'])
+    if review['price']:
+        purchase.append(('Preço pedido', review['price']))
+    purchase.append(('Recomendação', review['recommendation']))
+    return [
+        ('Cronologia consolidada', review['timeline'], ''),
+        ('Avaliação de compra', purchase, review['limitations']),
+        ('Fontes da investigação', review['sources'], 'Relatório de ' + date.today().isoformat()),
+    ]
