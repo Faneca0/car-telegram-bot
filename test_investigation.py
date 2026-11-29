@@ -17,6 +17,7 @@ class Tests(unittest.TestCase):
     @patch('investigation._cache_get',return_value=None)
     @patch('investigation._cache_set')
     @patch('investigation.requests.get')
+    @patch.dict('os.environ', {'CONNECTORS_ALLOW_EXTERNAL': '1'})
     def test_rdw_found(self, get, store, cache):
         get.return_value=self.response([self.row])
         data=i.rdw_lookup('AB-12-CD')
@@ -28,6 +29,7 @@ class Tests(unittest.TestCase):
     @patch('investigation._cache_get',return_value=None)
     @patch('investigation._cache_set')
     @patch('investigation.requests.get')
+    @patch.dict('os.environ', {'CONNECTORS_ALLOW_EXTERNAL': '1'})
     def test_rdw_empty(self,get,store,cache):
         get.return_value=self.response([])
         self.assertFalse(i.rdw_lookup('AB12CD')['found'])
@@ -64,6 +66,7 @@ class Tests(unittest.TestCase):
         self.assertIsNone(i._rdw_date('20260231'))
     @patch('local_ai.MODEL','qwen:cloud')
     @patch('local_ai.requests.Session')
+    @patch.dict('os.environ', {'LOCAL_AI_ENABLED': '1'})
     def test_no_cloud(self, session):
         with self.assertRaises(local_ai.AnalyzerError):local_ai.ask_local('test',{})
         session.assert_not_called()
