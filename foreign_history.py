@@ -13,6 +13,13 @@ INSPECTION_MILEAGE = re.compile(
     r'^\s*(?:kilometerstand|kilometerstand bei der untersuchung|tachostand)\s*[:=]\s*'
     r'(\d{1,3}(?:[ .  ]\d{3}){1,2}|\d{1,7})\s*km\s*$', re.I,
 )
+INSPECTION_RESULT = re.compile(r'^\s*(?:ergebnis|prüfergebnis|untersuchungsergebnis)\s*[:=]\s*(.+?)\s*$', re.I)
+RESULTS = {
+    'bestanden': 'Aprovada', 'ohne mängel': 'Aprovada sem deficiências indicadas',
+    'nicht bestanden': 'Reprovada', 'plakette nicht zugeteilt': 'Reprovada',
+}
+INSPECTION_TYPE = 'Inspeção documental: '
+INSPECTORS = frozenset(('TÜV', 'DEKRA'))
 DOCUMENT_SOURCES = frozenset(('HistoVec', 'Car-Pass', 'TÜV', 'DEKRA'))
 
 HEADER = re.compile(
@@ -98,8 +105,8 @@ def inspection_readings(pages, digest, methods, source):
     vin = document_vin(pages)
     if not vin:
         return []
-    result = []
-    seen = set()
+    result = {}
+    outcomes = {}
     for number, (page, method) in enumerate(zip(pages, methods), 1):
         if not INSPECTION_REPORT.search(page):
             continue
@@ -111,12 +118,44 @@ def inspection_readings(pages, digest, methods, source):
         if len(dates) != 1 or len(mileage) != 1:
             continue
         stamp, km = next(iter(dates)), next(iter(mileage))
-        if not stamp or not date(1900, 1, 1) <= stamp <= date.today() or km is None or (stamp, km) in seen:
+        if not stamp or not date(1900, 1, 1) <= stamp <= date.today() or km is None:
             continue
-        seen.add((stamp, km))
-        result.append({
+        key = (stamp, km)
+        page_outcomes = {RESULTS.get(match.group(1).casefold()) for line in lines
+                         if (match := INSPECTION_RESULT.fullmatch(line))}
+        outcomes.setdefault(key, set()).update(page_outcomes)
+        result.setdefault(key, {
             'date': stamp.isoformat(), 'mileage': km, 'mileage_kind': 'odometer',
             'unit': 'km', 'vin': vin, 'source': source, 'source_hash': digest,
             'page': number, 'method': method, 'verified': False, 'type': 'Inspeção · leitura documental',
         })
-    return result
+    for key, event in result.items():
+        candidates = outcomes[key]
+        if len(candidates) == 1 and None not in candidates:
+            event['type'] = INSPECTION_TYPE + next(iter(candidates))
+    return list(result.values())
+
+
+def inspection_label(event):
+    if event.get('source') not in INSPECTORS:
+        return None
+    event_type = event.get('event_type') or event.get('type') or ''
+    outcome = event_type.removeprefix(INSPECTION_TYPE)
+    if event_type.startswith(INSPECTION_TYPE) and outcome in RESULTS.values():
+        return outcome
+    return None
+
+
+def inspection_rows(events):
+    from history_sources import day
+
+    results = {}
+    for event in events:
+        status = inspection_label(event)
+        stamp = day(event.get('event_date') or event.get('date'))
+        if status and stamp:
+            results.setdefault((stamp, event['source']), set()).add(status)
+    return [
+        (stamp, source + ' · ' + (next(iter(values)) if len(values) == 1 else 'Resultados documentais divergentes'))
+        for (stamp, source), values in sorted(results.items(), reverse=True)[:12]
+    ]

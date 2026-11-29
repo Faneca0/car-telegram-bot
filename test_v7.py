@@ -181,6 +181,22 @@ class GermanInspection(unittest.TestCase):
                 self.assertEqual((event['date'], event['mileage'], event['source']), ('2025-06-08', 123456, source))
                 self.assertFalse(event['verified'])
 
+    def test_explicit_outcome_survives_to_pdf_and_ambiguous_is_omitted(self):
+        from foreign_history import inspection_rows, readings
+        base = (f'DEKRA\nUntersuchungsbericht\nFahrgestellnummer: {VIN}\n'
+                'Prüfdatum: 08.06.2025\nKilometerstand: 123.456 km')
+        failed = base + '\nPrüfergebnis: nicht bestanden'
+        event, = readings([failed], 'digest', ['ocr'])
+        rows = inspection_rows([event])
+        self.assertEqual(rows, [('2025-06-08', 'DEKRA · Reprovada')])
+        pdf_text = pdf_report.blocks_text(clean_dashboard.independent_pdf_blocks(
+            {}, {'document_inspections': rows}, {},
+        ))
+        self.assertIn('DEKRA · Reprovada', pdf_text)
+        approved = base + '\nPrüfergebnis: bestanden'
+        self.assertEqual(inspection_rows(readings([failed, approved], 'digest', ['ocr', 'ocr'])), [])
+        self.assertEqual(inspection_rows(readings([base], 'digest', ['ocr'])), [])
+
     def test_mismatched_pdfs_do_not_pair_data_across_pages(self):
         from foreign_history import readings
         page = f'DEKRA\nHauptuntersuchung\nFahrgestellnummer: {VIN}'

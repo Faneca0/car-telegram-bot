@@ -57,4 +57,4 @@ Históricos de seguradoras, encargos, proprietários e serviços oficiais com ac
 
 Para associar HistoVec ou Car-Pass, seleciona o VIN no Telegram e envia o PDF. O leitor experimental exige um VIN explícito e um cabeçalho de quilometragem com datas e leituras em km na mesma linha. Confirma o resumo antes de guardar.
 
-Relatórios de inspeção TÜV e DEKRA também podem fornecer leituras candidatas quando a data da inspeção e o odómetro aparecem com rótulos explícitos na mesma página. O VIN tem de coincidir com o veículo selecionado.
+Relatórios de inspeção TÜV e DEKRA também podem fornecer leituras candidatas quando a data da inspeção e o odómetro aparecem com rótulos explícitos na mesma página. O VIN tem de coincidir com o veículo selecionado. Um resultado explícito de aprovação ou reprovação acompanha a leitura candidata e pode aparecer no Telegram e PDF após confirmação.

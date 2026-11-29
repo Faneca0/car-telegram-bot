@@ -296,6 +296,8 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         'Dados de documentos associados. País de proveniência refere-se à origem declarada, não ao fabrico.')
     add('Orçamento de importação', history.get('import_budget', []),
         'Estimativa a partir do preço pedido e dos montantes dos documentos associados. Confirma o ISV e o IVA aplicáveis com a AT.')
+    add('Inspeções documentais', history.get('document_inspections', []),
+        'Resultados declarados nos relatórios associados. Confirma a validade no original.')
     if history.get('battery_rows'):
         add('Bateria · SoH documental', history['battery_rows'], 'Confirma o relatório e o método de medição.')
     if history.get('purchase_review'):
@@ -494,7 +496,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')

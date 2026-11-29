@@ -46,7 +46,7 @@ import purchase_intel
 import clean_dashboard
 import evidence_report
 import document_specs
-from foreign_history import DOCUMENT_SOURCES
+from foreign_history import DOCUMENT_SOURCES, inspection_label, inspection_rows
 import pdf_report
 from visual_report import render_dashboard, format_sections, section_map, summary_text
 import io
@@ -623,6 +623,7 @@ async def _report(msg, context, kind, identifier, key):
     measurements = []
     if kind != 'UK' and not history.get('identity_conflict'):
         history['document_specs'] = document_specs.display(stored)
+        history['document_inspections'] = inspection_rows(stored)
         declared_profile = (vehicle or {}).get(PROFILE) or {}
         history['import_budget'] = document_specs.import_budget(
             history['document_specs'], declared_profile.get('price'),
@@ -1158,7 +1159,14 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply(msg, "Nenhuma leitura real com data utilizável ou menção documental com identidade coincidente foi encontrada. Não foram acrescentados registos.")
         return
     limit = 60 if foreign else 15
-    preview = "\n".join(f"{_event_date(e)} — {e['mileage']:,} km (pág. {e.get('page', '?')})".replace(",", " ") for e in usable[:limit])
+    preview_rows = []
+    for event in usable[:limit]:
+        reading = f"{_event_date(event)} — {event['mileage']:,} km".replace(',', ' ')
+        status = inspection_label(event)
+        if status:
+            reading += f" · {event['source']}: {status} (indicado no documento)"
+        preview_rows.append(f"{reading} (pág. {event.get('page', '?')})")
+    preview = '\n'.join(preview_rows)
     if usable:
         await _reply(msg, f"Leituras candidatas para {identifier}:\n{preview}" + (f"\nMais {len(usable)-limit} leituras." if len(usable)>limit else "") + "\nConfirma no original; não são leituras verificadas.")
     if doc_evidence['mentions']:
