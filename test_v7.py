@@ -37,6 +37,12 @@ class Research(unittest.TestCase):
             self.assertEqual(research_plan.plan(['NL'])[0], 'NL')
         self.assertNotIn(VIN, str(ollama.call_args))
 
+    def test_added_european_source_still_requires_matching_vin(self):
+        payload = {'results': [{'url': 'https://www.leboncoin.fr/ad/voitures/123456',
+                                'content': f'Numéro VIN: {VIN}; Prix: 12 000 EUR'}]}
+        self.assertEqual(vin_international.extract(payload, VIN)[0]['price_eur'], 12000)
+        self.assertEqual(vin_international.extract(payload, OTHER), [])
+
     def test_multilingual_explicit_record(self):
         payload = {'results': [{'url': 'https://www.autoscout24.fr/offres/example?tracking=123',
                                 'content': f'Numéro de châssis: {VIN}; Kilométrage: 68 000 km; Prix: 12 000 EUR'}]}
