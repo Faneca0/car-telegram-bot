@@ -26,13 +26,19 @@ esac
 "${systemd[@]}" is-active --quiet "$service"
 [[ $("${systemd[@]}" show "$service" --property=WorkingDirectory --value) == "$root" ]]
 test "$("${systemd[@]}" show "$service" --property=ExecStart --value | grep -Fc "path=$venv/bin/python ")" -eq 1
+python_candidate=${CARBOT_PYTHON:-"$venv/bin/python"}
+if ! python_base=$("$python_candidate" -c 'import sys; assert sys.version_info >= (3, 10); print(sys._base_executable)' 2>/dev/null) \
+        || [[ $python_base != /* || ! -x $python_base || $python_base == "$venv/"* ]] \
+        || ! "$python_base" -m ensurepip --version >/dev/null 2>&1; then
+    echo "A V7 requer Python 3.10 ou mais recente com suporte venv. Define CARBOT_PYTHON com o caminho de um Python compatível." >&2
+    exit 2
+fi
 if ! command -v tesseract >/dev/null \
         || ! tesseract --list-langs 2>/dev/null | grep -Fxq por \
         || ! tesseract --list-langs 2>/dev/null | grep -Fxq eng \
-        || [[ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] \
-        || ! python3 -m ensurepip --version >/dev/null 2>&1; then
+        || [[ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]]; then
     sudo apt-get update
-    sudo apt-get install -y python3-venv tesseract-ocr tesseract-ocr-por tesseract-ocr-eng fonts-dejavu-core
+    sudo apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-eng fonts-dejavu-core
 fi
 
 backup_root="${XDG_STATE_HOME:-$HOME/.local/state}/carbot/backups"
@@ -74,7 +80,7 @@ cleanup() {
             cp -p -- "$backup/rappelconso_catalogue.json" "$catalogue" || rollback_failed=1
         fi
         if (( database_backed_up )); then
-            python3 - "$backup/carbot.sqlite" "$database" <<'PY' || rollback_failed=1
+            "$python_base" - "$backup/carbot.sqlite" "$database" <<'PY' || rollback_failed=1
 import sqlite3
 import sys
 from contextlib import closing
@@ -106,7 +112,7 @@ target=$(git -C "$root" rev-parse 'FETCH_HEAD^{commit}')
 git -C "$root" merge-base --is-ancestor "$old_commit" "$target"
 mkdir "$stage/source"
 git -C "$root" archive "$target" | tar -x -C "$stage/source"
-python3 -m venv "$stage/validation-venv"
+"$python_base" -m venv "$stage/validation-venv"
 "$stage/validation-venv/bin/python" -m pip wheel --wheel-dir "$stage/wheels" -r "$stage/source/requirements.txt"
 "$stage/validation-venv/bin/python" -m pip install --no-index --find-links "$stage/wheels" -r "$stage/source/requirements.txt"
 (cd "$stage/source" && env -i PATH="$PATH" HOME="$stage" LANG=C.UTF-8 CAR_DB_PATH="$stage/validation.db" \
@@ -126,7 +132,7 @@ tar --exclude='./.git' --exclude="./${venv#"$root/"}" --exclude="./${database#"$
     -C "$root" -czf "$backup/checkout.tar.gz" .
 stopped=1
 "${systemd[@]}" stop "$service"
-python3 - "$database" "$backup/carbot.sqlite" <<'PY'
+"$python_base" - "$database" "$backup/carbot.sqlite" <<'PY'
 import sqlite3
 import sys
 from contextlib import closing
@@ -142,7 +148,7 @@ git -C "$root" switch --no-overwrite-ignore --detach "$target"
 code_changed=1
 mv -- "$venv" "$stage/previous-venv"
 venv_moved=1
-python3 -m venv "$venv"
+"$python_base" -m venv "$venv"
 "$venv/bin/python" -m pip install --no-index --find-links "$stage/wheels" -r "$root/requirements.txt"
 "$venv/bin/python" -m pip check
 if [[ -f $stage/rappelconso_catalogue.json ]]; then

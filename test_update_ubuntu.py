@@ -40,7 +40,7 @@ class UpdateUbuntu(unittest.TestCase):
         (self.root / '.env').write_text('PRIVATE=fixture\n')
         python = self.root / '.venv/bin/python'
         python.parent.mkdir(parents=True)
-        python.write_text('#!/bin/sh\nexit 0\n')
+        python.write_text('#!/bin/sh\nprintf "%s\\n" "$TEST_BASE/bin/carbot-python"\n')
         python.chmod(0o700)
         (self.root / '.venv/previous').touch()
         self.db = self.root / 'car_reports.db'
@@ -50,7 +50,7 @@ class UpdateUbuntu(unittest.TestCase):
         self.stub('tesseract', 'printf "%s\\n" eng por')
         self.stub('sleep', 'exit 0')
         self.stub('sudo', 'case "$1" in apt-get) exit 0 ;; *) exit 1 ;; esac')
-        self.stub('python3', r"""
+        self.stub('carbot-python', r"""
             if [ "$*" = "-m ensurepip --version" ]; then exit 0; fi
             if [ "$1" = "-m" ] && [ "$2" = venv ]; then
                 mkdir -p "$3/bin"

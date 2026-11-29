@@ -11,7 +11,7 @@ Bot privado de investigação automóvel. Introduz uma matrícula portuguesa ou 
 
 ## Atualização no Ubuntu
 
-Requer um checkout limpo do GitHub e uma unidade systemd ativa, com `WorkingDirectory` apontado para o checkout e `ExecStart` a executar diretamente o Python do venv indicado. Os caminhos abaixo são exemplos. Em instalações diferentes, confirma a unidade, o diretório e `CAR_DB_PATH` antes da atualização. O script aceita caminhos de venv e SQLite relativos ao checkout. Para uma unidade de sistema, usa `CARBOT_SYSTEMD_SCOPE=system bash -s --` na última linha.
+Requer um checkout limpo do GitHub e uma unidade systemd ativa, com `WorkingDirectory` apontado para o checkout e `ExecStart` a executar diretamente o Python do venv indicado. Os caminhos abaixo são exemplos. Em instalações diferentes, confirma a unidade, o diretório e `CAR_DB_PATH` antes da atualização. O script aceita caminhos de venv e SQLite relativos ao checkout. Usa o Python do venv atual, desde que seja 3.10 ou mais recente e tenha suporte para criar venvs. Se necessário, define `CARBOT_PYTHON=/caminho/para/python3.12` na última linha, antes de `bash`. Para uma unidade de sistema, usa `CARBOT_SYSTEMD_SCOPE=system bash -s --` na última linha.
 
 ```sh
 git -C "$HOME/car-telegram-bot" fetch origin codex/carbot-v7 &&
