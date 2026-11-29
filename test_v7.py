@@ -80,6 +80,12 @@ class Evidence(unittest.TestCase):
         self.assertEqual(len(review['timeline']), 1)
         self.assertIn('valor anunciado', review['timeline'][0][1])
 
+    def test_cross_source_odometer_disagreement_is_exposed(self):
+        analysis = {'timeline': [{'date': '2024-05-18', 'source': 'Documento', 'mileage': 100000}]}
+        history = {'mot': {'status': 'ok', 'tests': [{'date': '2024-05-18', 'result': 'PASSED', 'km': 80000}]}}
+        review = evidence_report.assessment(analysis, history, {})
+        self.assertTrue(any('diferentes entre fontes' in risk for risk in review['risks']))
+
     def test_pdf_exports_user_visible_evidence(self):
         pdf = pdf_report.render_pdf(VIN, 'Cronologia consolidada\nAvaliação de compra')
         text = ''.join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)

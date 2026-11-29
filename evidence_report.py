@@ -1,4 +1,5 @@
 """Consolidated evidence for Telegram and PDF without new external lookups."""
+from collections import defaultdict
 from datetime import date
 from urllib.parse import urlsplit
 
@@ -77,6 +78,16 @@ def assessment(analysis, history, photos, provider=None, report=""):
         rows.append((stamp, ' · '.join(details)))
     risks = [a['message'] for a in analysis.get('alerts', [])
              if a['code'] != 'COVERAGE_GAP' and a.get('severity') != 'info'][:4]
+    readings = defaultdict(dict)
+    for stamp, event, source, confidence, km, _ in timeline:
+        if type(km) is int and (event == 'Odómetro' or source == 'DVSA MOT'):
+            # DVSA-derived timeline rows and DVSA inspection rows are the same source.
+            name = 'DVSA MOT' if source.upper().startswith('DVSA') else source
+            readings[stamp].setdefault(name, set()).add(km)
+    divergent = [stamp for stamp, sources in readings.items()
+                 if len(sources) > 1 and len(set.union(*sources.values())) > 1]
+    if divergent:
+        risks.append('Quilometragens diferentes entre fontes na mesma data: ' + ', '.join(divergent[:3]) + '.')
     if history.get('identity_conflict'):
         risks.insert(0, 'Identificadores incompatíveis. Confirma a matrícula e o VIN no DUA.')
     lots = (history.get('auction') or {}).get('lots', [])
@@ -102,6 +113,9 @@ def assessment(analysis, history, photos, provider=None, report=""):
     for label, result in source_results:
         if result:
             status = statuses.get(result.get('status'), 'estado não apurado')
+            records = [result[key] for key in ('records', 'lots', 'tests', 'listings', 'photos') if key in result]
+            if result.get('status') == 'ok' and records and not any(records):
+                status = 'consulta sem registos utilizáveis'
             stamp = day(result.get('consulted'))
             scope.append((label, status + (f' · {stamp}' if stamp else '')))
     for attempt in (history.get('vin_web') or {}).get('attempts', [])[1:]:
@@ -121,6 +135,10 @@ def assessment(analysis, history, photos, provider=None, report=""):
         'Fotografias com matrícula coincidente por OCR': len(photos.get('photos', [])),
     }
     strengths = [f'{label}: {amount}' for label, amount in counts.items() if amount]
+    agreeing = sum(len(sources) > 1 and len(set.union(*sources.values())) == 1
+                   for sources in readings.values())
+    if agreeing:
+        strengths.append(f'{agreeing} datas com leituras coincidentes entre fontes identificadas.')
     recommendation = (
         'Esclarece as divergências antes de negociar.' if risks else
         'A decisão depende da inspeção independente e da documentação do vendedor.'

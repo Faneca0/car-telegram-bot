@@ -13,14 +13,19 @@ service=$2
 ref=$3
 venv=$(realpath -e -- "$root/${4:-.venv}")
 database=$(realpath -e -- "$root/${5:-car_reports.db}")
+case ${CARBOT_SYSTEMD_SCOPE:-user} in
+    user) systemd=(systemctl --user) ;;
+    system) systemd=(sudo systemctl) ;;
+    *) echo "CARBOT_SYSTEMD_SCOPE deve ser user ou system." >&2; exit 2 ;;
+esac
 [[ $service =~ ^[a-zA-Z0-9@._-]+\.service$ ]]
 [[ $venv == "$root/"* && -x "$venv/bin/python" ]]
 [[ $database == "$root/"* && -f $database && $database != "$venv/"* ]]
 [[ $(git -C "$root" rev-parse --show-toplevel) == "$root" ]]
 [[ -z $(git -C "$root" status --porcelain --untracked-files=no) ]]
-systemctl --user is-active --quiet "$service"
-[[ $(systemctl --user show "$service" --property=WorkingDirectory --value) == "$root" ]]
-test "$(systemctl --user show "$service" --property=ExecStart --value | grep -Fc "path=$venv/bin/python ")" -eq 1
+"${systemd[@]}" is-active --quiet "$service"
+[[ $("${systemd[@]}" show "$service" --property=WorkingDirectory --value) == "$root" ]]
+test "$("${systemd[@]}" show "$service" --property=ExecStart --value | grep -Fc "path=$venv/bin/python ")" -eq 1
 if ! command -v tesseract >/dev/null \
         || ! tesseract --list-langs 2>/dev/null | grep -Fxq por \
         || ! tesseract --list-langs 2>/dev/null | grep -Fxq eng \
@@ -51,7 +56,7 @@ cleanup() {
     if (( status != 0 && stopped )); then
         set +e
         rollback_failed=0
-        systemctl --user stop "$service" || rollback_failed=1
+        "${systemd[@]}" stop "$service" || rollback_failed=1
         if (( code_changed )); then
             if [[ -n $old_branch ]]; then
                 git -C "$root" switch --no-overwrite-ignore "$old_branch" || rollback_failed=1
@@ -80,8 +85,8 @@ with closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True))
 PY
         fi
         if (( ! rollback_failed )); then
-            systemctl --user start "$service" || rollback_failed=1
-            systemctl --user is-active --quiet "$service" || rollback_failed=1
+            "${systemd[@]}" start "$service" || rollback_failed=1
+            "${systemd[@]}" is-active --quiet "$service" || rollback_failed=1
         fi
         if (( rollback_failed )); then
             echo "Reposição incompleta. Cópia de segurança: $backup; ficheiros temporários: $stage" >&2
@@ -108,7 +113,7 @@ python3 -m venv "$stage/validation-venv"
     LOCAL_AI_ENABLED=0 CONNECTORS_ALLOW_EXTERNAL=0 "$stage/validation-venv/bin/python" -m unittest discover -v)
 
 # Refresh only a catalogue already configured at the default location.
-if [[ -f $catalogue && ! -L $catalogue ]]; then
+if [[ ${CARBOT_REFRESH_CATALOGUE:-1} == 1 && -f $catalogue && ! -L $catalogue ]]; then
     (cd "$stage/source" && CONNECTORS_ALLOW_EXTERNAL=1 \
         CARBOT_RECALL_CATALOGUE="$stage/rappelconso_catalogue.json" \
         "$stage/validation-venv/bin/python" -m history_sources refresh)
@@ -120,7 +125,7 @@ tar --exclude='./.git' --exclude="./${venv#"$root/"}" --exclude="./${database#"$
     --exclude="./${database#"$root/"}-wal" --exclude="./${database#"$root/"}-shm" \
     -C "$root" -czf "$backup/checkout.tar.gz" .
 stopped=1
-systemctl --user stop "$service"
+"${systemd[@]}" stop "$service"
 python3 - "$database" "$backup/carbot.sqlite" <<'PY'
 import sqlite3
 import sys
@@ -145,7 +150,7 @@ if [[ -f $stage/rappelconso_catalogue.json ]]; then
     catalogue_changed=1
     mv -- "$stage/rappelconso_catalogue.json" "$catalogue"
 fi
-systemctl --user start "$service"
+"${systemd[@]}" start "$service"
 sleep 5
-systemctl --user is-active --quiet "$service"
+"${systemd[@]}" is-active --quiet "$service"
 echo "CarBot atualizado para $target. Cópia de segurança: $backup"

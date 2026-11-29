@@ -13,7 +13,7 @@ import research_plan
 VIN = re.compile(r'[A-HJ-NPR-Z0-9]{17}', re.ASCII)
 VIN_TOKEN = re.compile(r'(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])', re.ASCII)
 LABEL = re.compile(r'(?<!\w)(?:VIN|chassis number|vehicle identification number|número de chassis|Fahrgestellnummer|numéro de châssis|número de bastidor|numero di telaio|chassisnummer)\s*[:=]\s*([A-HJ-NPR-Z0-9]{17})(?![A-Z0-9])', re.I | re.ASCII)
-DOMAINS = {'copart.com':'Leilão','copart.co.uk':'Leilão','iaai.com':'Leilão','iaai.ca':'Leilão','mobile.de':'Anúncio','autoscout24.com':'Anúncio','autoscout24.de':'Anúncio','autoscout24.fr':'Anúncio','autoscout24.it':'Anúncio','autoscout24.es':'Anúncio','autotrader.co.uk':'Anúncio','standvirtual.com':'Anúncio','olx.pt':'Anúncio','custojusto.pt':'Anúncio'}
+DOMAINS = {'copart.com':'Leilão','copart.co.uk':'Leilão','iaai.com':'Leilão','iaai.ca':'Leilão','mobile.de':'Anúncio','autoscout24.com':'Anúncio','autoscout24.de':'Anúncio','autoscout24.fr':'Anúncio','autoscout24.it':'Anúncio','autoscout24.es':'Anúncio','autoscout24.nl':'Anúncio','autoscout24.be':'Anúncio','autotrader.co.uk':'Anúncio','standvirtual.com':'Anúncio','olx.pt':'Anúncio','custojusto.pt':'Anúncio'}
 
 def category(url):
     try:

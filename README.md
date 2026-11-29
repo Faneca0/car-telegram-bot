@@ -11,7 +11,7 @@ Bot privado de investigação automóvel. Introduz uma matrícula portuguesa ou 
 
 ## Atualização no Ubuntu
 
-Requer um checkout limpo do GitHub e uma unidade systemd de utilizador ativa, com `WorkingDirectory` apontado para o checkout e `ExecStart` a executar diretamente o Python do venv indicado. Os caminhos abaixo são exemplos. Em instalações diferentes, confirma a unidade, o diretório e `CAR_DB_PATH` antes da atualização. O script aceita caminhos de venv e SQLite relativos ao checkout.
+Requer um checkout limpo do GitHub e uma unidade systemd ativa, com `WorkingDirectory` apontado para o checkout e `ExecStart` a executar diretamente o Python do venv indicado. Os caminhos abaixo são exemplos. Em instalações diferentes, confirma a unidade, o diretório e `CAR_DB_PATH` antes da atualização. O script aceita caminhos de venv e SQLite relativos ao checkout. Para uma unidade de sistema, usa `CARBOT_SYSTEMD_SCOPE=system bash -s --` na última linha.
 
 ```sh
 git -C "$HOME/car-telegram-bot" fetch origin codex/carbot-v7 &&
@@ -19,7 +19,7 @@ git -C "$HOME/car-telegram-bot" show FETCH_HEAD:deploy/update-ubuntu.sh |
   bash -s -- "$HOME/car-telegram-bot" carbot.service codex/carbot-v7 .venv car_reports.db
 ```
 
-O script instala os pré-requisitos de sistema se faltarem, valida a revisão e as dependências num diretório separado e mantém o serviço anterior ativo até essa validação terminar. Guarda uma cópia privada da configuração e da base SQLite. Atualiza o catálogo público RappelConso, quando já existe na localização padrão junto à base de dados. Depois inicia o serviço com a nova versão e verifica o estado do systemd. Se esta fase falhar, restaura o código, o venv, a base e o catálogo. As cópias ficam em `${XDG_STATE_HOME:-$HOME/.local/state}/carbot/backups`. A verificação local do serviço não é um teste de ponta a ponta ao Telegram.
+O script instala os pré-requisitos de sistema se faltarem, valida a revisão e as dependências num diretório separado e mantém o serviço anterior ativo até essa validação terminar. Guarda uma cópia privada da configuração e da base SQLite. Atualiza o catálogo público RappelConso, quando já existe na localização padrão junto à base de dados. Define `CARBOT_REFRESH_CATALOGUE=0` se o servidor estiver configurado para trabalhar sem atualizações externas do catálogo. Depois inicia o serviço com a nova versão e verifica o estado do systemd. Se esta fase falhar, restaura o código, o venv, a base e o catálogo. As cópias ficam em `${XDG_STATE_HOME:-$HOME/.local/state}/carbot/backups`. A verificação local do serviço não é um teste de ponta a ponta ao Telegram.
 
 ## Validação com veículos autorizados
 
