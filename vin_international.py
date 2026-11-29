@@ -12,7 +12,7 @@ import research_plan
 from country_router import european_domains
 
 VIN = re.compile(r'[A-HJ-NPR-Z0-9]{17}', re.ASCII)
-VIN_TOKEN = re.compile(r'(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])', re.ASCII)
+VIN_TOKEN = re.compile(r'(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])', re.I | re.ASCII)
 LABEL = re.compile(r'(?<!\w)(?:VIN|chassis number|vehicle identification number|número de chassis|Fahrgestellnummer|numéro de châssis|numero de chassis|numéro VIN|número de bastidor|numero de bastidor|numero di telaio|chassisnummer)\s*[:=]\s*([A-HJ-NPR-Z0-9]{17})(?![A-Z0-9])', re.I | re.ASCII)
 DOMAINS = {
     **european_domains(),
@@ -49,7 +49,7 @@ def extract(payload, vin):
             if {match.group(1).upper() for match in labels} != {vin}:
                 continue
             # The German label itself has 17 VIN-compatible letters.
-            tokens = {token.group().upper() for token in VIN_TOKEN.finditer(block.upper())
+            tokens = {token.group().upper() for token in VIN_TOKEN.finditer(block)
                       if not any(label.start() <= token.start() < label.start(1) for label in labels)}
             if tokens != {vin}:
                 continue
