@@ -8,6 +8,7 @@ import history_sources as hs
 import investigation_pt
 import purchase_intel
 import evidence_report
+import odometer_evidence
 from portugal_costs import electric_scenario
 from document_specs import FIELDS as DOCUMENT_FIELDS, BUDGET_FIELDS, ELECTRIC_FIELDS, IMPORT_FIELDS
 
@@ -312,6 +313,10 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         'Resultados declarados nos relatórios associados. Confirma a validade no original.')
     if history.get('battery_rows'):
         add('Bateria · SoH documental', history['battery_rows'], 'Confirma o relatório e o método de medição.')
+    add('Cruzamento da quilometragem', odometer_evidence.reconcile(analysis, history, photos),
+        'Leituras documentais e valores de anúncios têm graus de confirmação diferentes.')
+    european_market = history.get('european_market') or {}
+    add('Comparáveis europeus · anúncios', european_market.get('rows', []), european_market.get('note', ''))
     if history.get('purchase_review'):
         for title, rows, note in evidence_report.sections(history['purchase_review']):
             add(title, rows, note)
@@ -508,7 +513,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'european_market',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')

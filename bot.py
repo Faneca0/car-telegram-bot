@@ -45,6 +45,8 @@ import investigation_pt
 import purchase_intel
 import clean_dashboard
 import evidence_report
+import research_metrics
+import eu_market
 import document_specs
 from foreign_history import DOCUMENT_SOURCES, inspection_label, inspection_rows, defect_counts, DEFECT_LABELS
 import pdf_report
@@ -511,14 +513,17 @@ async def _plate_provider(context, identifier):
     return result
 
 
-async def _research_plate(context, selected):
+async def _research_plate(context, selected, *, run_metrics=None):
     """Private bounded RAM cache, keyed by complete identity. No raw pages stored."""
     if not _session_active(context) or _active(context)!=selected: return {}
     now=time.monotonic()
     cache=context.user_data.get('plate_research_cache') or {}
     cache={k:v for k,v in cache.items() if 0<=now-v[0]<900}
     context.user_data['plate_research_cache']=cache
-    if selected in cache: return cache[selected][1]
+    if selected in cache:
+        if run_metrics is not None:
+            run_metrics['plate_cached'] = True
+        return cache[selected][1]
     try:
         result=await asyncio.to_thread(vehicle_photos.collect,selected[1])
     except Exception as exc:
@@ -537,6 +542,8 @@ async def _research_plate(context, selected):
 async def _report(msg, context, kind, identifier, key):
     selected=(kind,identifier,key)
     photos={}
+    started = time.monotonic()
+    run_metrics = {}
     if kind == 'UK':
         if OWNER_ID <= 0 or key != _record_key(OWNER_ID, kind, identifier) or not _session_active(context):
             await _reply(msg, 'Consulta DVSA reservada ao proprietário autenticado.')
@@ -545,6 +552,7 @@ async def _report(msg, context, kind, identifier, key):
         cache_key = ('UK', identifier)
         if cache and cache[0] == cache_key and time.monotonic() - cache[1] < 600 and hs.flag('DVSA_ENABLED') and hs.flag('CONNECTORS_ALLOW_EXTERNAL', '1'):
             mot = cache[2]
+            run_metrics['vin_cached'] = True
         else:
             mot = await asyncio.to_thread(hs.mot_registration_lookup, identifier)
             context.user_data['history_session'] = (cache_key, time.monotonic(), mot)
@@ -572,7 +580,7 @@ async def _report(msg, context, kind, identifier, key):
         # Public plate research precedes international VIN calls. Only a VIN
         # independently found in a listing and locally corroborated may join them.
         if kind=='PLATE' and owner and vehicle_photos.enabled():
-            photos=await _research_plate(context,selected)
+            photos=await _research_plate(context,selected,run_metrics=run_metrics)
             if not _session_active(context) or _active(context)!=selected: return
             public_vin, public_conflict=investigation_pt.resolve_public_vin(photos,provider,vin)
             if public_conflict or (vin and public_vin and vin!=public_vin):
@@ -585,6 +593,7 @@ async def _report(msg, context, kind, identifier, key):
         memo={k:v for k,v in memo.items() if 0<=now-v[0]<600}
         context.user_data['vin_research_cache']=memo
         if cache_key in memo:
+            run_metrics['vin_cached'] = True
             history=memo[cache_key][1]
         else:
             try:
@@ -683,6 +692,12 @@ async def _report(msg, context, kind, identifier, key):
         return
     review = evidence_report.assessment(result, history, photos, provider, report)
     history['purchase_review'] = review
+    if kind != 'UK' and os.getenv('CARBOT_MARKET_CATALOGUE') and not history.get('identity_conflict'):
+        market_vehicle, market_basis = evidence_report.market_input(vehicle or {}, result, history, profile_key=PROFILE)
+        european_market = await asyncio.to_thread(eu_market.compare, market_vehicle)
+        if european_market.get('status') == 'ok':
+            european_market['note'] = ' · '.join(filter(None, (market_basis, european_market.get('note'))))
+        history['european_market'] = european_market
     try:
         # Prefer real OCR-matched photos within the photo section. The header
         # uses a clearly labelled catalogue photo only when no such photo exists.
@@ -702,14 +717,18 @@ async def _report(msg, context, kind, identifier, key):
             protected = (provider or {}).get('status') == 'ok'
             if protected:
                 pdf_blocks = clean_dashboard.independent_pdf_blocks(result, history, photos)
-                export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
                 export_photos = [picture for block in pdf_blocks for picture in block['images']]
                 export_pages = []
             else:
                 pdf_blocks = clean_dashboard.blocks(fields, result, report, provider, history, photos)
-                export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
                 export_photos = []
                 export_pages = pages[:12]
+            pdf_blocks.append({
+                'title': 'Medição da consulta',
+                'rows': research_metrics.dossier_rows(time.monotonic() - started, result, history, photos, **run_metrics),
+                'note': 'Tempo a partir da elaboração do dossiê até ao envio do painel. O consumo indica apenas créditos comunicados pela Tavily. A associação real das fotografias requer confirmação.',
+            })
+            export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
             context.user_data['pdf_snapshot'] = {
                 'selected': selected, 'created': time.monotonic(),
                 'report': export_text, 'pages': export_pages, 'photos': export_photos,

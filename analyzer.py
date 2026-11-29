@@ -280,7 +280,7 @@ def analyze_detailed(events: list, *, expected_vin: str | None = None,
     target_vin, target_plate = _vin(expected_vin), _plate(expected_plate)
     if expected_vin is not None and not target_vin or expected_plate is not None and not target_plate:
         raise AnalyzerError("Identificador de referência inválido.")
-    alerts, questions, records = [], [], []
+    alerts, questions, records, odometer_evidence = [], [], [], []
     seen = set()
     invalid = excluded = duplicates = 0
     def add(code, severity, msg, question=None, evidence=None):
@@ -324,6 +324,10 @@ def analyze_detailed(events: list, *, expected_vin: str | None = None,
                "page": ev.get("page") if isinstance(ev.get("page"), int) else None,
                "event_index": idx, "method": str(ev.get("method") or "legacy"),
                "details": str(ev.get("details") or "")[:1000]}
+        evidence = {field: rec[field] for field in ('date', 'mileage', 'verified', 'identity_matched', 'source', 'method')}
+        if key[-1]:
+            evidence['source_hash'] = key[-1]
+        odometer_evidence.append(evidence)
         if key in seen:
             duplicates += 1
             if verified:
@@ -417,7 +421,7 @@ def analyze_detailed(events: list, *, expected_vin: str | None = None,
     defaults = ["Existe livro de revisões ou faturas detalhadas?", "O veículo sofreu acidentes ou foi importado?", "Posso confirmar o VIN no chassis e nos documentos?"]
     qs = list(dict.fromkeys([q for _, q in questions] + defaults))
     return {"risk_level": risk, "confidence": confidence, "technical_risk": "INDETERMINADO",
-            "alerts": alerts, "questions": qs, "timeline": timeline,
+            "alerts": alerts, "questions": qs, "timeline": timeline, "odometer_evidence": odometer_evidence,
             "coverage": {"usable_dates": n, "verified_dates": verified_n, "span_days": span,
                          "last_date": timeline[-1]["date"] if n else None,
                          "stale": stale, "invalid": invalid, "excluded": excluded, "duplicates": duplicates},

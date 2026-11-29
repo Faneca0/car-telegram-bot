@@ -18,6 +18,9 @@ FIELDS = {
     'registration_quote': ('Legalização orçamentada', r'legalização orçamentada|legalização estimada'),
     'isv_quote': ('ISV estimado no documento', r'ISV estimado|simulação de ISV'),
     'other_tax_quote': ('IVA adicional e direitos estimados', r'IVA adicional e direitos estimados'),
+    'make': ('Marca documental', r'D\.1|marca do veículo'),
+    'model': ('Modelo documental', r'D\.3|denominação comercial'),
+    'fuel': ('Combustível documental', r'P\.3|tipo de combustível'),
     'variant_version': ('Tipo / variante / versão', r'D\.2|tipo / variante / versão'),
     'approval': ('Homologação', r'K|homologação europeia|EU type approval'),
     'displacement': ('Cilindrada', r'P\.1|cilindrada'),
@@ -89,6 +92,10 @@ def normalize(key, value):
         stamp = _date(value)
         if stamp and day(stamp.isoformat()):
             return stamp.isoformat()
+    elif key == 'fuel':
+        from eu_market import FUEL_CODES, normalized
+        return {'petrol': 'Gasolina', 'diesel': 'Gasóleo', 'electric': 'Elétrico',
+                'hybrid': 'Híbrido', 'plug-in': 'Híbrido plug-in', 'lpg': 'GPL'}.get(FUEL_CODES.get(normalized(value)))
     elif key == 'previous_country':
         name = unicodedata.normalize('NFKD', value.casefold()).encode('ascii', 'ignore').decode()
         return COUNTRY_NAMES.get(' '.join(name.split()))

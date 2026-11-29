@@ -13,3 +13,4 @@ venv/
 .pytest_cache/
 VALIDACAO*_privado.csv
 rappelconso_catalogue.json
+carbot-market*.json

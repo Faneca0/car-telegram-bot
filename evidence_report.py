@@ -165,3 +165,68 @@ def sections(review):
         ('Avaliação de compra', purchase, review['limitations']),
         ('Fontes da investigação', review['sources'], 'Relatório de ' + date.today().isoformat()),
     ]
+
+
+def market_input(vehicle, analysis, history, *, profile_key):
+    """Return a coherent independent identity and a usable mileage reference."""
+    from document_specs import FIELDS
+    from eu_market import FUEL_CODES, normalized
+
+    if history.get('identity_conflict') or any(
+        alert.get('code') == 'IDENTITY_CONFLICT' for alert in analysis.get('alerts', ())
+    ):
+        return {}, ''
+    docs = dict(history.get('document_specs', []))
+    doc_fields = {key: docs.get(FIELDS[key][0]) for key in ('make', 'model', 'fuel', 'first_registration', 'displacement')}
+    if 'Documentos associados divergem' in doc_fields.values():
+        return {}, ''
+    first = day(doc_fields['first_registration'])
+    if all(doc_fields[key] for key in ('make', 'model', 'fuel')) and first:
+        specs = {key: doc_fields[key] for key in ('make', 'model', 'fuel')}
+        specs['year'] = int(first[:4])
+        displacement = (doc_fields['displacement'] or '').split()
+        if displacement and displacement[0].isdigit():
+            specs['engine_size'] = int(displacement[0])
+        basis = 'Identificação documental · ano da primeira matrícula'
+    else:
+        decoder = history.get('vpic') or {}
+        specs = decoder.get('specs') if decoder.get('status') == 'ok' else None
+        if not specs and str(vehicle.get('specs_source', '')).startswith('NHTSA vPIC'):
+            specs = vehicle
+        specs = {key: (specs or {}).get(key) for key in (
+            'make', 'model', 'year', 'fuel', 'engine_code', 'engine_size', 'version',
+        )}
+        basis = 'Descodificação indicativa vPIC · ano-modelo'
+        if any(doc_fields[key] and specs.get(key) and normalized(doc_fields[key]) != normalized(specs[key])
+               for key in ('make', 'model')):
+            return {}, ''
+        if (doc_fields['fuel'] and specs.get('fuel') and
+                FUEL_CODES.get(normalized(doc_fields['fuel'])) != FUEL_CODES.get(normalized(specs['fuel']))):
+            return {}, ''
+
+    profile = vehicle.get(profile_key) or {}
+    if not isinstance(profile, dict):
+        profile = {}
+    if any(profile.get(key) and specs.get(key) and normalized(profile[key]) != normalized(specs[key])
+           for key in ('make', 'model')):
+        return {}, ''
+    declared_date = day(profile.get('declared_on'))
+    if (declared_date and 0 <= (date.today() - date.fromisoformat(declared_date)).days <= 365
+            and type(profile.get('km')) is int and 0 <= profile['km'] <= 1_000_000):
+        specs['km'] = profile['km']
+        return specs, basis + ' · quilometragem declarada em ' + declared_date
+
+    timeline = analysis.get('odometer_evidence', analysis.get('timeline', ()))
+    dates = defaultdict(set)
+    for reading in timeline:
+        stamp = day(reading.get('date'))
+        km = reading.get('mileage')
+        if (stamp and reading.get('identity_matched') and type(km) is int and 0 <= km <= 1_000_000
+                and 0 <= (date.today() - date.fromisoformat(stamp)).days <= 365):
+            dates[stamp].add(km)
+    if dates:
+        latest = max(dates)
+        if len(dates[latest]) == 1:
+            specs['km'] = next(iter(dates[latest]))
+            return specs, basis + ' · leitura associada de ' + latest
+    return specs, basis
