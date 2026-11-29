@@ -107,8 +107,13 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-git -C "$root" fetch -- origin "$ref"
-target=$(git -C "$root" rev-parse 'FETCH_HEAD^{commit}')
+if [[ ${CARBOT_LOCAL_REF:-0} == 1 ]]; then
+    [[ $ref == refs/heads/* ]]
+    target=$(git -C "$root" rev-parse "$ref^{commit}")
+else
+    git -C "$root" fetch -- origin "$ref"
+    target=$(git -C "$root" rev-parse 'FETCH_HEAD^{commit}')
+fi
 git -C "$root" merge-base --is-ancestor "$old_commit" "$target"
 mkdir "$stage/source"
 git -C "$root" archive "$target" | tar -x -C "$stage/source"
