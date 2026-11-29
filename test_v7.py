@@ -77,6 +77,29 @@ class Evidence(unittest.TestCase):
         })
         self.assertEqual(document_specs.extract(text, 'VIN', OTHER), {})
 
+    def test_import_fields_need_explicit_labels_and_matching_identity(self):
+        text = (f'E: {VIN}\nB: 2019-03-30\nPaís de fabrico: França\n'
+                'Data da matrícula portuguesa: 2023-02-15\nLetztes Zulassungsland: Deutschland')
+        self.assertEqual(document_specs.extract(text, 'VIN', VIN), {
+            'first_registration': '2019-03-30', 'portuguese_registration': '2023-02-15',
+            'previous_country': 'Alemanha',
+        })
+        self.assertEqual(document_specs.extract(text, 'VIN', OTHER), {})
+        self.assertEqual(document_specs.extract(f'E: {VIN}\nPaís de fabrico: França', 'VIN', VIN), {})
+
+    def test_import_dates_warn_on_disagreement_and_survive_independent_export(self):
+        events = [{'event_type': 'Ficha documental: ' + field, 'details': value} for field, value in (
+            ('first_registration', '2023-03-30'), ('portuguese_registration', '2019-02-15'),
+            ('previous_country', 'Alemanha'),
+        )]
+        rows = document_specs.display(events)
+        bundles = clean_dashboard.independent_pdf_blocks({}, {'document_specs': rows}, {})
+        output = pdf_report.blocks_text(bundles)
+        self.assertIn('Proveniência e matrícula', output)
+        self.assertIn('País de proveniência · Alemanha', output)
+        self.assertIn('Datas incompatíveis', output)
+        self.assertNotIn('2019-02-15', output)
+
     def test_electric_cost_uses_explicit_tariff(self):
         result = investigation.ownership_cost(['eletrico 10000', '20', '0,25', '0', '200'])
         self.assertIn('Carregamento/ano: 500,00 €', result)

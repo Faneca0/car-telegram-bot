@@ -8,6 +8,7 @@ import history_sources as hs
 import investigation_pt
 import purchase_intel
 import evidence_report
+from document_specs import FIELDS as DOCUMENT_FIELDS, IMPORT_FIELDS
 
 BG='#0A1423'; CARD='#142439'; LINE='#29415A'; INK='#F4F8FC'; MUTED='#AABCD0'; TEAL='#5EE8D2'; AMBER='#F5C778'; RED='#FFA0A1'
 W=1080; M=48; MAX_H=7800
@@ -285,8 +286,13 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
             row(purchase_intel.LABELS[k], value(decoded_specs[k]) + purchase_intel.UNITS.get(k, ''))
             for k in electric_keys if value(decoded_specs.get(k))
         ], 'Fonte NHTSA vPIC. Confirma a versão, a capacidade utilizável e o carregamento com o fabricante.')
-    if history.get('document_specs'):
-        add('Ficha técnica documental', history['document_specs'], 'Campos associados pelo utilizador. Confirma no original.')
+    document_rows = history.get('document_specs', [])
+    import_labels = {DOCUMENT_FIELDS[key][0] for key in IMPORT_FIELDS}
+    registration = [row for row in document_rows if row[0] in import_labels]
+    other_document_rows = [row for row in document_rows if row[0] not in import_labels]
+    add('Ficha técnica documental', other_document_rows, 'Campos associados pelo utilizador. Confirma no original.')
+    add('Proveniência e matrícula', registration,
+        'Dados de documentos associados. País de proveniência refere-se à origem declarada, não ao fabrico.')
     if history.get('battery_rows'):
         add('Bateria · SoH documental', history['battery_rows'], 'Confirma o relatório e o método de medição.')
     if history.get('purchase_review'):
