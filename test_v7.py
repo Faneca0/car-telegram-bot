@@ -216,28 +216,36 @@ class ReportPresentation(unittest.TestCase):
         self.assertNotIn('PROTECTED MATCH', text)
 
 
-class ImportBudget(unittest.IsolatedAsyncioTestCase):
-    def test_missing_tax_is_not_zero_and_entered_zero_is_retained(self):
-        partial = investigation.import_cost(['12000', '800', '300', '-', '0'])
-        self.assertIn('ISV indicado: por apurar', partial)
-        self.assertIn('Subtotal conhecido: 13 100,00 €', partial)
-        self.assertNotIn('Total estimado', partial)
-        full = investigation.import_cost(['12000', '800,50', '300', '1000', '0'])
-        self.assertIn('Total estimado até à legalização: 14 100,50 €', full)
-        for value in ('1.000', '-10', 'NaN'):
-            with self.assertRaises(ValueError):
-                investigation.import_cost(['12000', '800', '300', value, '0'])
+class ImportBudget(unittest.TestCase):
+    def test_budget_uses_explicit_quotes_and_is_in_independent_pdf(self):
+        document = (f'E: {VIN}\nPaís de proveniência: Alemanha\nTransporte orçamentado: 800,50 €\n'
+                    'Legalização estimada: 300 EUR\nIVA adicional e direitos estimados: 0 EUR')
+        data = document_specs.extract(document, 'VIN', VIN)
+        rows = document_specs.display([{'event_type': 'Ficha documental: ' + key, 'details': value}
+                                       for key, value in data.items()])
+        budget = document_specs.import_budget(rows, 12000)
+        blocks = clean_dashboard.independent_pdf_blocks({}, {'document_specs': rows, 'import_budget': budget}, {})
+        export = pdf_report.blocks_text(blocks)
+        self.assertIn('Orçamento de importação', export)
+        self.assertIn('ISV estimado no documento · Por apurar', export)
+        self.assertIn('Subtotal conhecido · 13 100,50 €', export)
+        self.assertNotIn('Total estimado ·', export)
 
-    async def test_import_command_respects_authorization(self):
-        update = SimpleNamespace(message=SimpleNamespace())
-        context = SimpleNamespace(args=['12000', '|', '800', '|', '300', '|', '-', '|', '0'])
-        with patch.object(bot, '_allowed', return_value=False), patch.object(bot, '_reply') as reply:
-            await bot.import_cost_cmd(update, context)
-        reply.assert_not_called()
-        with patch.object(bot, '_allowed', return_value=True), patch.object(bot, '_reply') as reply:
-            await bot.import_cost_cmd(update, context)
-        self.assertIn('Subtotal conhecido', reply.await_args.args[1])
+    def test_recent_independent_foreign_listing_supplies_price_without_commands(self):
+        from datetime import date
+        stamp = date.today().isoformat()
+        listing = {'category': 'Anúncio', 'date': stamp, 'price_eur': 11000,
+                   'url': 'https://www.mobile.de/auto/123'}
+        provenance = [('País de proveniência', 'Alemanha')]
+        rows = dict(document_specs.import_budget(provenance, listings=[listing]))
+        self.assertEqual(rows[f'Preço anunciado · {stamp}'], '11 000,00 €')
+        conflict = dict(document_specs.import_budget(provenance, listings=[listing, dict(listing, price_eur=15000)]))
+        self.assertEqual(conflict['Preço pedido · anúncios divergentes'], 'Por apurar')
 
+    def test_vehicle_with_portuguese_registration_does_not_get_import_quote(self):
+        self.assertEqual(document_specs.import_budget([('País de proveniência', 'Alemanha'),
+                                                        ('Matrícula portuguesa desde', '2025-05-01')], 12000), [])
+        self.assertEqual(document_specs.import_budget([], 12000), [])
 
 class Export(unittest.IsolatedAsyncioTestCase):
     async def test_pdf_rejects_snapshot_for_another_vehicle(self):

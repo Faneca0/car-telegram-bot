@@ -2,6 +2,9 @@
 import re
 import unicodedata
 from collections import defaultdict
+from decimal import Decimal
+from datetime import date
+from urllib.parse import urlsplit
 
 from analyzer import PLATE_LABEL, VIN, VIN_LABEL, _date
 from history_sources import day
@@ -11,6 +14,10 @@ FIELDS = {
     'first_registration': ('Primeira matrícula', r'B|primeira matrícula|first registration'),
     'portuguese_registration': ('Matrícula portuguesa desde', r'data da matrícula portuguesa|data da matrícula em Portugal|Portuguese registration date'),
     'previous_country': ('País de proveniência', r'país de proveniência|país da matrícula anterior|previous country of registration|pays de provenance|letztes Zulassungsland|país de procedencia|paese di provenienza|land van herkomst'),
+    'transport_quote': ('Transporte orçamentado', r'transporte orçamentado|transporte estimado'),
+    'registration_quote': ('Legalização orçamentada', r'legalização orçamentada|legalização estimada'),
+    'isv_quote': ('ISV estimado no documento', r'ISV estimado|simulação de ISV'),
+    'other_tax_quote': ('IVA adicional e direitos estimados', r'IVA adicional e direitos estimados'),
     'variant_version': ('Tipo / variante / versão', r'D\.2|tipo / variante / versão'),
     'approval': ('Homologação', r'K|homologação europeia|EU type approval'),
     'displacement': ('Cilindrada', r'P\.1|cilindrada'),
@@ -31,6 +38,7 @@ NUMERIC = {'displacement': (1, 30000, 'cm³'), 'power': (1, 2000, 'kW'),
            'consumption': (1, 100, 'kWh/100 km')}
 
 
+BUDGET_FIELDS = ('transport_quote', 'registration_quote', 'isv_quote', 'other_tax_quote')
 IMPORT_FIELDS = frozenset(('portuguese_registration', 'previous_country'))
 COUNTRIES = {
     'Portugal': ('pt', 'portugal'),
@@ -49,7 +57,11 @@ COUNTRY_NAMES = {alias: country for country, aliases in COUNTRIES.items() for al
 
 
 def normalize(key, value):
-    if key in NUMERIC:
+    if key in BUDGET_FIELDS:
+        match = re.fullmatch(r'([0-9]{1,7}(?:[.,][0-9]{1,2})?)(?:\s*(?:€|EUR))?', value, re.I)
+        if match:
+            return f"{Decimal(match.group(1).replace(',', '.')):.2f} €"
+    elif key in NUMERIC:
         lo, hi, unit = NUMERIC[key]
         match = re.fullmatch(r'(\d{1,5}(?:[.,]\d{1,2})?)(?:\s*' + re.escape(unit) + r')?' if unit
                              else r'(\d{1,3})', value, re.I)
@@ -113,4 +125,55 @@ def display(events):
         rows = [(label, 'Datas incompatíveis · confirmar documentos')
                 if label == FIELDS['portuguese_registration'][0] else (label, value)
                 for label, value in rows]
+    return rows
+
+
+def import_budget(document_rows, declared_price=None, listings=()):
+    """Summarize evidence without treating current asking prices as completed sales."""
+    evidence = dict(document_rows)
+    labels = [FIELDS[key][0] for key in BUDGET_FIELDS]
+    if evidence.get(FIELDS['portuguese_registration'][0]) or not (
+        evidence.get(FIELDS['previous_country'][0]) in set(COUNTRIES) - {'Portugal'}
+        or any(label in evidence for label in labels)
+    ):
+        return []
+
+    def euros(amount):
+        return f'{amount:,.2f}'.replace(',', ' ').replace('.', ',') + ' €'
+
+    price = Decimal(declared_price) if type(declared_price) is int and declared_price > 0 else None
+    price_label = 'Preço pedido declarado' if price is not None else 'Preço pedido'
+    if price is None:
+        from country_router import DOMAINS_BY_COUNTRY
+        domains = {host for country, hosts in DOMAINS_BY_COUNTRY.items() if country != 'PT' for host in hosts}
+        recent = []
+        for item in listings:
+            stamp = day(item.get('date'))
+            amount = item.get('price_eur')
+            host = urlsplit(item.get('url', '')).hostname or ''
+            if (item.get('category') == 'Anúncio' and stamp and type(amount) is int and amount > 0
+                    and 0 <= (date.today() - date.fromisoformat(stamp)).days <= 30
+                    and host.removeprefix('www.') in domains):
+                recent.append((stamp, amount))
+        if recent:
+            latest = max(stamp for stamp, _ in recent)
+            prices = {amount for stamp, amount in recent if stamp == latest}
+            if len(prices) == 1:
+                price = Decimal(next(iter(prices)))
+                price_label = f'Preço anunciado · {latest}'
+            else:
+                price_label = 'Preço pedido · anúncios divergentes'
+    rows = [(price_label, euros(price) if price is not None else 'Por apurar')]
+    values = [price]
+    for key, label in zip(BUDGET_FIELDS, labels):
+        original = evidence.get(label, '')
+        normalized = normalize(key, original)
+        amount = Decimal(normalized.removesuffix(' €')) if normalized else None
+        values.append(amount)
+        rows.append((label, euros(amount) if amount is not None else original or 'Por apurar'))
+
+    known = [value for value in values if value is not None]
+    if known:
+        subtotal = sum(known)
+        rows.append(('Total estimado' if len(known) == len(values) else 'Subtotal conhecido', euros(subtotal)))
     return rows

@@ -140,35 +140,3 @@ def ownership_cost(parts):
     total=fuel+tax+maintenance
     euros=lambda n: f'{n:,.2f}'.replace(',',' ').replace('.',',')+' €'
     return '\n'.join(['Estimativa de custos — valores fornecidos por ti',f'{"Carregamento" if electric else "Combustível"}/ano: {euros(fuel)}',f'IUC/ano: {euros(tax)}',f'Manutenção/ano: {euros(maintenance)}',f'Total/ano: {euros(total)}',f'Média/mês: {euros(total/12)}','Não inclui seguro, financiamento, portagens, desvalorização ou reparações não previstas. Não é cálculo fiscal oficial.'])
-
-
-def import_cost(parts):
-    """Sum one-time import costs without assuming an unknown tax is zero."""
-    labels = ('Preço do veículo', 'Transporte', 'Legalização e outras despesas',
-              'ISV indicado', 'IVA adicional e direitos aduaneiros')
-    if len(parts) != len(labels):
-        raise ValueError('Formato: /importacao preço | transporte | legalização | ISV | IVA adicional e direitos')
-    amounts = []
-    for value in parts:
-        if value == '-':
-            amounts.append(None)
-        elif re.fullmatch(r'[0-9]{1,7}(?:[.,][0-9]{1,2})?', value):
-            amounts.append(Decimal(value.replace(',', '.')))
-        else:
-            raise ValueError('Usa montantes em euros sem separador de milhares. Usa - para valores desconhecidos.')
-    if amounts[0] is None or amounts[0] <= 0:
-        raise ValueError('Indica um preço de compra superior a zero.')
-
-    def euros(amount):
-        return f'{amount:,.2f}'.replace(',', ' ').replace('.', ',') + ' €'
-
-    lines = ['Orçamento de importação · valores indicados']
-    for label, amount in zip(labels, amounts):
-        lines.append(f'{label}: {euros(amount) if amount is not None else "por apurar"}')
-    known = sum(amount for amount in amounts if amount is not None)
-    if None in amounts:
-        lines.append(f'Subtotal conhecido: {euros(known)}. Faltam valores para fechar o total.')
-    else:
-        lines.append(f'Total estimado até à legalização: {euros(known)}.')
-    lines.append('Confirma o ISV e os impostos aplicáveis com a AT. Inclui apenas IVA a pagar à parte do preço de compra. IUC e utilização ficam em /custo.')
-    return '\n'.join(lines)

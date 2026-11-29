@@ -8,7 +8,7 @@ import history_sources as hs
 import investigation_pt
 import purchase_intel
 import evidence_report
-from document_specs import FIELDS as DOCUMENT_FIELDS, IMPORT_FIELDS
+from document_specs import FIELDS as DOCUMENT_FIELDS, BUDGET_FIELDS, IMPORT_FIELDS
 
 BG='#0A1423'; CARD='#142439'; LINE='#29415A'; INK='#F4F8FC'; MUTED='#AABCD0'; TEAL='#5EE8D2'; AMBER='#F5C778'; RED='#FFA0A1'
 W=1080; M=48; MAX_H=7800
@@ -289,10 +289,13 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
     document_rows = history.get('document_specs', [])
     import_labels = {DOCUMENT_FIELDS[key][0] for key in IMPORT_FIELDS}
     registration = [row for row in document_rows if row[0] in import_labels]
-    other_document_rows = [row for row in document_rows if row[0] not in import_labels]
+    budget_labels = {DOCUMENT_FIELDS[key][0] for key in BUDGET_FIELDS}
+    other_document_rows = [row for row in document_rows if row[0] not in import_labels | budget_labels]
     add('Ficha técnica documental', other_document_rows, 'Campos associados pelo utilizador. Confirma no original.')
     add('Proveniência e matrícula', registration,
         'Dados de documentos associados. País de proveniência refere-se à origem declarada, não ao fabrico.')
+    add('Orçamento de importação', history.get('import_budget', []),
+        'Estimativa a partir do preço pedido e dos montantes dos documentos associados. Confirma o ISV e o IVA aplicáveis com a AT.')
     if history.get('battery_rows'):
         add('Bateria · SoH documental', history['battery_rows'], 'Confirma o relatório e o método de medição.')
     if history.get('purchase_review'):
@@ -491,7 +494,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')
