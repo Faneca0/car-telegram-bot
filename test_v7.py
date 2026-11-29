@@ -137,6 +137,17 @@ class ReportPresentation(unittest.TestCase):
         self.assertEqual(compact[0]['rows'], [('Cilindrada', 'Por confirmar no DUA')])
         self.assertEqual(compact[1]['rows'], warning['rows'])
 
+    def test_associated_document_supplies_displacement_without_erasing_disagreement(self):
+        ficha = {'title': 'Ficha técnica', 'rows': [('Cilindrada', '1600 cm³')], 'images': []}
+        warning = {'title': 'Validação técnica', 'rows': [('Cilindrada', 'Divergência')], 'images': []}
+        document = {'title': 'Ficha técnica documental', 'rows': [('Cilindrada', '1197 cm³')], 'images': []}
+        blocks = clean_dashboard.compact_blocks([ficha, warning, document])
+        self.assertEqual(blocks[0]['rows'], [('Cilindrada', '1197 cm³ · Documento associado')])
+        self.assertEqual(blocks[1]['rows'], warning['rows'])
+        document['rows'] = [('Cilindrada', 'Documentos associados divergem')]
+        self.assertEqual(clean_dashboard.compact_blocks([ficha, document])[0]['rows'],
+                         [('Cilindrada', 'Por confirmar no DUA')])
+
     def test_pdf_keeps_independent_documents_and_omits_recall_matches(self):
         history = {'document_specs': [('Cilindrada', '1197 cm³')],
                    'battery_rows': [('2025-01-03', '86%')],
@@ -164,6 +175,13 @@ class Export(unittest.IsolatedAsyncioTestCase):
 
 
 class Validation(unittest.TestCase):
+    def test_displacement_validation_counts_unconfirmed_as_missing(self):
+        example = {'id': 'caso-01', 'grupo': 'PT antigo', 'testado': 'sim',
+                   'cilindrada_referencia': '1197', 'cilindrada_bot': 'Por confirmar no DUA'}
+        self.assertEqual(validar_20.evaluate([example])[2]['cilindrada']['encontrado'], 0)
+        example['cilindrada_bot'] = '1197 cm³ · Documento associado'
+        self.assertEqual(validar_20.evaluate([example])[2]['cilindrada']['correto'], 1)
+
     def test_paired_metrics_and_consent(self):
         rows = [{'id': str(i), 'grupo': validar_20.GROUPS[i % 4], 'testado': 'sim',
                  'autorizado': 'sim', 'eletrico': 'sim' if i == 1 else 'não',

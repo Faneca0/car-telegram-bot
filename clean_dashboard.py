@@ -449,6 +449,11 @@ def compact_blocks(items):
         if block['title'] in ('Validação técnica', 'Divergências de identificação', 'Divergências nos dados')
         for label, _ in block['rows']
     )
+    documented = {text for block in items if block['title'] == 'Ficha técnica documental'
+                  for label, text in block['rows'] if label == 'Cilindrada'}
+    documented_displacement = (next(iter(documented)) if len(documented) == 1 else '')
+    if not re.fullmatch(r'[1-9][0-9]{0,4} cm³', documented_displacement):
+        documented_displacement = ''
     compact = []
     for block in items:
         title = block['title']
@@ -456,10 +461,16 @@ def compact_blocks(items):
             continue
         rows = block['rows']
         if title == 'Ficha técnica':
-            rows = [(label, 'Por confirmar no DUA' if disputed_displacement and label == 'Cilindrada' else text)
-                    for label, text in rows
-                    if label != 'Versão possível'
-                    and (label != 'Potência (kW)' or not any(k == 'Potência' for k, _ in rows))]
+            has_power = any(label == 'Potência' for label, _ in rows)
+            rows = [(label, text) for label, text in rows if label != 'Versão possível'
+                    and (label != 'Potência (kW)' or not has_power)]
+            for index, (label, text) in enumerate(rows):
+                if label != 'Cilindrada':
+                    continue
+                if documented_displacement:
+                    rows[index] = (label, documented_displacement + ' · Documento associado')
+                elif disputed_displacement or documented:
+                    rows[index] = (label, 'Por confirmar no DUA')
         elif title == 'Custos estimados' and any(label == '6 L/100 km' for label, _ in rows):
             rows = [(label, text) for label, text in rows if label not in ('5 L/100 km', '8 L/100 km')]
         elif title == 'Avaliação de compra':

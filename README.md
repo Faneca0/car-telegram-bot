@@ -24,6 +24,9 @@ O script instala os pré-requisitos de sistema se faltarem, valida a revisão e 
 ## Validação com veículos autorizados
 
 ```sh
+python validar_20.py V62_privado.csv --modelo
+python validar_20.py V7_privado.csv --modelo
+# Preenche os dois CSV antes da comparação.
 python validar_20.py V7_privado.csv --anterior V62_privado.csv
 ```
 
@@ -34,3 +37,18 @@ Também aceita `fotos_associadas`, `fotos_apresentadas`, `leituras_km`, `registo
 ## Limites de cobertura
 
 Anúncios, lotes, resultados do OCR e descodificações de modelo têm níveis diferentes de confirmação. Os preços de anúncio não medem vendas. NHTSA vPIC tem cobertura sobretudo norte-americana. A ausência de histórico público não permite concluir que não houve danos, furtos, alterações de quilometragem ou encargos. Registos de seguradoras, certidões, histórico oficial de vários países e dados de proprietários podem exigir que o vendedor os obtenha ou partilhe através da via autorizada. As campanhas por marca e modelo merecem confirmação do fabricante para o VIN específico.
+
+
+## O que falta aferir e desenvolver
+
+| Lista V7 | Base atual | Trabalho pendente |
+| --- | --- | --- |
+| 1 · Investigação | Matrícula/VIN, pesquisa regional opcional, Ollama na ordenação, quotas e reutilização em sessão | Medir os créditos efetivos e duplicações em uso real. Alargar o cruzamento sem enviar VIN de origem protegida. |
+| 2 e 8 · Identificação e documentos | vPIC indicativa, OCR, campos explícitos de DUA/CoC e associação por identidade | Proveniência e matrícula portuguesa documentadas, equipamento de fábrica e parsers próprios para HistoVec, Car-Pass, TÜV, DEKRA, faturas e OBD. |
+| 3 e 4 · Histórico e fotos | Cronologia, DVSA, leilões, anúncios, OCR e análise visual opcional | Medir cobertura em PT e importados. Verificar acesso e licenças para arquivos adicionais. Tratar os danos visuais como suspeitas. |
+| 5 · Campanhas e mecânica | Candidatas RappelConso/NHTSA e catálogo limitado de famílias de motores | Integrar apenas fontes com acesso confirmado. Ampliar o catálogo com documentação de fabricante, códigos de motor e intervalos de manutenção. |
+| 6 e 7 · Mercado, impostos e elétricos | Comparáveis nacionais, cenário IUC de 2026, custo de carregamento e SoH documental | Mercado europeu comparável, cálculo ISV com tabelas oficiais e casos de referência, custo de importação e especificações elétricas por variante. |
+| 9 a 11 · Memória, decisão e relatório | SQLite, observações, exportação independente, cronologia e avisos | Medir a precisão da associação, melhorar a avaliação de preço e os gráficos do PDF, e distinguir por fonte o acesso limitado da ausência de registos. |
+| 12 a 14 · Regras, entrega e validação | Instalador com cópia e reposição, testes e comparação emparelhada | Recolher 20 casos autorizados e resultados da versão anterior. Validar fontes, latência, créditos e erros reais. |
+
+Históricos de seguradoras, encargos, proprietários e serviços oficiais com acesso restrito precisam de uma via autorizada. O projeto não tem cobertura gratuita confirmada para estes registos.

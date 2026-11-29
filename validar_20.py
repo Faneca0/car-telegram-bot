@@ -2,11 +2,11 @@
 No network, no API credits, no identifiers printed. Run locally; don't commit a filled CSV.
 """
 import argparse
-import csv, re, unicodedata
+import csv, os, re, unicodedata
 from math import isfinite
 from pathlib import Path
 
-FIELDS=('vin','marca','modelo','cor','km')
+FIELDS=('vin','marca','modelo','cor','km','cilindrada')
 GROUPS=('PT recente','PT antigo','Importado','Histórico conhecido')
 
 def normalize(value,field):
@@ -15,6 +15,11 @@ def normalize(value,field):
     if field=='vin':
         v=value.upper()
         return v if re.fullmatch(r'[A-HJ-NPR-Z0-9]{17}',v) else '!INVÁLIDO'
+    if field == 'cilindrada':
+        if value.casefold() in ('por confirmar no dua', 'não apurada', 'n/d'):
+            return None
+        match = re.fullmatch(r'([1-9][0-9]{0,4})(?:\s*cm[³3])?(?:\s*·\s*Documento associado)?', value, re.I)
+        return int(match.group(1)) if match and int(match.group(1)) <= 30000 else '!INVÁLIDO'
     if field=='km':
         v=re.sub(r'[ .\u00a0]','',value)
         return int(v) if re.fullmatch(r'\d{1,7}',v) else '!INVÁLIDO'
@@ -107,9 +112,29 @@ def paired(before, after):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('csv')
+    parser.add_argument('csv', help='CSV privado da versão atual ou destino com --modelo')
     parser.add_argument('--anterior', help='CSV privado com os mesmos casos na versão anterior')
+    parser.add_argument('--modelo', action='store_true', help='Cria um CSV vazio para os casos autorizados')
     args = parser.parse_args()
+    if args.modelo:
+        if args.anterior:
+            parser.error('--modelo não pode ser usado com --anterior')
+        columns = ['id', 'grupo', 'testado', 'autorizado', 'eletrico']
+        columns += [f'{field}_{suffix}' for field in FIELDS for suffix in ('referencia', 'bot')]
+        columns += list(METRICS)
+        path = Path(args.csv)
+        if not path.name.endswith('_privado.csv'):
+            parser.error('O nome do modelo deve terminar em _privado.csv')
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            parser.error('O ficheiro já existe.')
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as file:
+            writer = csv.DictWriter(file, columns, delimiter=';')
+            writer.writeheader()
+            for number in range(20):
+                writer.writerow({'id': f'caso-{number+1:02d}', 'grupo': GROUPS[number // 5]})
+        return
     rows = load(args.csv)
     if args.anterior:
         try:
