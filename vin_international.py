@@ -5,13 +5,14 @@ import logging
 import os
 import re
 from datetime import date
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 import requests
 import vehicle_photos as vp
+import research_plan
 
 VIN = re.compile(r'[A-HJ-NPR-Z0-9]{17}', re.ASCII)
 VIN_TOKEN = re.compile(r'(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])', re.ASCII)
-LABEL = re.compile(r'(?<!\w)(?:VIN|chassis number|vehicle identification number|número de chassis|Fahrgestellnummer)\s*[:=]\s*([A-HJ-NPR-Z0-9]{17})(?![A-Z0-9])', re.I | re.ASCII)
+LABEL = re.compile(r'(?<!\w)(?:VIN|chassis number|vehicle identification number|número de chassis|Fahrgestellnummer|numéro de châssis|número de bastidor|numero di telaio|chassisnummer)\s*[:=]\s*([A-HJ-NPR-Z0-9]{17})(?![A-Z0-9])', re.I | re.ASCII)
 DOMAINS = {'copart.com':'Leilão','copart.co.uk':'Leilão','iaai.com':'Leilão','iaai.ca':'Leilão','mobile.de':'Anúncio','autoscout24.com':'Anúncio','autoscout24.de':'Anúncio','autoscout24.fr':'Anúncio','autoscout24.it':'Anúncio','autoscout24.es':'Anúncio','autotrader.co.uk':'Anúncio','standvirtual.com':'Anúncio','olx.pt':'Anúncio','custojusto.pt':'Anúncio'}
 
 def category(url):
@@ -42,13 +43,13 @@ def extract(payload, vin):
             if set(VIN_TOKEN.findall(block.upper()))!={vin}: continue
             # Do not infer a historical event from search title or generic marketing.
             if re.search(r'\b(?:example|sample|exemplo|beispiel|comparison|comparação|not the vehicle|not this vehicle|other vehicle|outro veículo|not actual|not available|unverified example|não corresponde|exemplo)\b',block,re.I): continue
-            km=re.findall(r'(?<!\w)(?:odometer|mileage|quilometragem|kilometragem|kilometerstand|kilométrage)\s*[:=]\s*(\d{1,3}(?:[ ,.\u00a0]\d{3}){1,2}|\d{1,7})\s*(km|mi|miles)\b',block,re.I)
+            km=re.findall(r'(?<!\w)(?:odometer|mileage|quilometragem|kilometragem|kilometerstand|kilométrage|kilometraje|chilometraggio)\s*[:=]\s*(\d{1,3}(?:[ ,.\u00a0]\d{3}){1,2}|\d{1,7})\s*(km|mi|miles)\b',block,re.I)
             readings=set()
             for n,unit in km:
                 n=int(re.sub(r'\D','',n)); n=round(n*1.609344) if unit.lower()!='km' else n
                 if 0<=n<=10_000_000: readings.add(n)
             lot=re.findall(r'\b(?:lot(?: number| no\.?)?|lote)\s*[:=]\s*(\d{5,12})(?!\d)',block,re.I)
-            record={'category':kind,'url':url}
+            record={'category':kind,'url':urlunsplit(('https', u.netloc, u.path, '', ''))}
             if len(readings)==1: record['km']=next(iter(readings))
             if kind=='Leilão' and len(set(lot))==1: record['lot']=lot[0]
             # Explicit publication/auction date only, not the search or model year.
@@ -62,7 +63,7 @@ def extract(payload, vin):
                 except ValueError: pass
             if len(dates)==1: record['date']=next(iter(dates))
             if kind=='Anúncio' and not re.search(r'\b(?:finance|monthly|mensal|financiamento|from|desde)\b',block,re.I):
-                prices={int(re.sub(r'\D','',n)) for n in re.findall(r'(?<!\w)(?:price|preço|preis|prix)\s*[:=]\s*(\d{1,3}(?:[ ,.\u00a0]\d{3}){1,2}|\d{1,7})\s*(?:€|EUR)(?!\w)',block,re.I)}
+                prices={int(re.sub(r'\D','',n)) for n in re.findall(r'(?<!\w)(?:price|preço|preis|prix|precio|prezzo|prijs)\s*[:=]\s*(\d{1,3}(?:[ ,.\u00a0]\d{3}){1,2}|\d{1,7})\s*(?:€|EUR)(?!\w)',block,re.I)}
                 if len(prices)==1 and 100<=next(iter(prices))<=10_000_000: record['price_eur']=next(iter(prices))
             # Explicit, narrowly enumerated auction damage labels, never implied by the listing.
             if kind=='Leilão':
@@ -78,18 +79,70 @@ def extract(payload, vin):
         if len(records)>=6: break
     return records
 
-def lookup(vin):
-    if not isinstance(vin,str) or not VIN.fullmatch(vin): return {'status':'no_identity','records':[]}
-    if not vp.enabled(): return {'status':'disabled','records':[]}
-    if not vp.reserve_credit(): return {'status':'quota','records':[]}
+def _search(query, market=None):
+    if not vp.reserve_credit():
+        return 'quota', None
+    payload = {'query':query, 'topic':'general', 'search_depth':'basic',
+               'auto_parameters':False, 'max_results':12, 'include_domains':list(DOMAINS),
+               'include_answer':False, 'include_images':False, 'include_raw_content':'text',
+               'include_usage':True, 'safe_search':True}
+    if market:
+        payload['country'] = market.lower()
     try:
         with requests.Session() as session:
-            session.trust_env=False
-            r=session.post('https://api.tavily.com/search',headers={'Authorization':'Bearer '+os.environ['TAVILY_API_KEY'].strip()},json={'query':f'"{vin}"','topic':'general','search_depth':'basic','auto_parameters':False,'max_results':12,'include_domains':list(DOMAINS),'include_answer':False,'include_images':False,'include_raw_content':'text','include_usage':True,'safe_search':True},timeout=(6,18),allow_redirects=False)
-            if r.status_code!=200: return {'status':{401:'auth',403:'auth',429:'rate',432:'quota',433:'quota'}.get(r.status_code,'unavailable'),'records':[]}
-            data=r.json()
-            if not isinstance(data,dict) or not isinstance(data.get('results'),list) or (data.get('usage') or {}).get('credits',1)!=1: return {'status':'unavailable','records':[]}
-            records=extract(data,vin)
-            logging.getLogger(__name__).info('Pesquisa internacional VIN: registos=%d',len(records))
-            return {'status':'ok','records':records}
-    except (requests.RequestException,ValueError,TypeError,AttributeError): return {'status':'unavailable','records':[]}
+            session.trust_env = False
+            response = session.post(
+                'https://api.tavily.com/search',
+                headers={'Authorization':'Bearer '+os.environ['TAVILY_API_KEY'].strip()},
+                json=payload, timeout=(6,18), allow_redirects=False,
+            )
+            if response.status_code != 200:
+                return {401:'auth',403:'auth',429:'rate',432:'quota',433:'quota'}.get(response.status_code,'unavailable'), None
+            data = response.json()
+            if (not isinstance(data,dict) or not isinstance(data.get('results'),list)
+                    or (data.get('usage') or {}).get('credits',1)!=1):
+                return 'unavailable', None
+            return 'ok', data
+    except (requests.RequestException, ValueError, TypeError, AttributeError):
+        return 'unavailable', None
+
+
+def lookup(vin):
+    if not isinstance(vin,str) or not VIN.fullmatch(vin):
+        return {'status':'no_identity','records':[]}
+    if not vp.enabled():
+        return {'status':'disabled','records':[]}
+    status, data = _search(f'"{vin}"')
+    if status != 'ok':
+        return {'status':status,'records':[]}
+    records = extract(data, vin)
+    attempts = [{'source':'Pesquisa internacional','status':'ok'}]
+    try:
+        extra = min(3, max(0, int(os.getenv('CARBOT_VIN_EXTRA_SEARCHES', '0'))))
+    except ValueError:
+        extra = 0
+    if extra and len(records) < 2:
+        suffixes = {'.pt':'PT','.fr':'FR','.de':'DE','.be':'BE','.es':'ES',
+                    '.it':'IT','.nl':'NL','.uk':'GB'}
+        hints = []
+        for item in data['results'][:12]:
+            if isinstance(item, dict) and category(item.get('url')):
+                host = urlsplit(item['url']).hostname
+                # A domain controls search order only; it is not vehicle evidence.
+                hints.extend(code for suffix, code in suffixes.items() if host.endswith(suffix))
+        for code in research_plan.plan(hints)[:extra]:
+            country, terms = research_plan.MARKETS[code]
+            state, payload = _search(f'"{vin}" {terms}', country)
+            attempts.append({'source':country,'status':state})
+            if state != 'ok':
+                break
+            for item in extract(payload, vin):
+                if item not in records:
+                    records.append(item)
+            if len(records) >= 6:
+                break
+    consulted = date.today().isoformat()
+    for record in records:
+        record['consulted'] = consulted
+    logging.getLogger(__name__).info('Pesquisa internacional VIN: registos=%d',len(records))
+    return {'status':'ok','records':records[:6], 'consulted':consulted, 'attempts':attempts}

@@ -44,12 +44,15 @@ def render_pdf(identifier, report, dashboard=None, *, generated_on=None):
     stamp = (generated_on or date.today()).strftime('%d/%m/%Y')
     story = [para('Dossiê automóvel', 'title'), para(str(identifier) + '  |  Dossiê de ' + stamp, 'note'),
              para('Relatório de apoio à decisão. Não certifica o histórico, a identidade nem o estado do veículo. Dados indisponíveis não equivalem à ausência de problemas. Uso pessoal; respeitar as condições das fontes.', 'note')]
-    if dashboard:
+    dashboards = dashboard if isinstance(dashboard, (list, tuple)) else [dashboard]
+    for page in dashboards[:12]:
+        if not page:
+            continue
         try:
-            stream = BytesIO(dashboard)
+            stream = BytesIO(page)
             with PILImage.open(stream) as im:
                 width, height = im.size
-                if im.format != 'PNG' or not 0 < width * height <= 5_000_000:
+                if im.format != 'PNG' or not 0 < width * height <= 10_000_000:
                     raise ValueError('Imagem inválida')
                 im.verify()
             stream.seek(0)

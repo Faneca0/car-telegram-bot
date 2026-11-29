@@ -108,7 +108,7 @@ def _note(kind, identifier, source, details):
 
 
 def _decode_vin(vin):
-    key = _cache_key("vpic-extended-v2", vin)
+    key = _cache_key("vpic-extended-v3", vin)
     cached = _cache_get(key, 168)
     if isinstance(cached, dict) and isinstance(cached.get("specs"), dict) and isinstance(cached.get("note"), str):
         return cached
@@ -131,7 +131,8 @@ def _decode_vin(vin):
                            ("fuel", "FuelTypePrimary"), ("body_class", "BodyClass"),
                            ("transmission", "TransmissionStyle"), ("manufacturer", "Manufacturer"),
                            ("plant_country", "PlantCountry"), ("drive_type", "DriveType"),
-                           ("version", "Trim"), ("series", "Series")):
+                           ("version", "Trim"), ("series", "Series"), ("electrification", "ElectrificationLevel"),
+                           ("battery_type", "BatteryType"), ("gross_weight_class", "GVWR")):
         value = _text(row.get(source))
         if value:
             specs[target] = value
@@ -153,6 +154,17 @@ def _decode_vin(vin):
             n = float(raw)
             if lo <= n <= hi and (target.startswith("power_") or n.is_integer()): specs[target] = round(n,1) if not n.is_integer() else int(n)
         except (ValueError, OverflowError): pass
+    for target, field, maximum, factor in (
+        ('battery_kwh', 'BatteryKWh', 1500, 1),
+        ('charger_kw', 'ChargerPowerKW', 1000, 1),
+        ('wheelbase_mm', 'WheelBaseShort', 500, 25.4),
+    ):
+        try:
+            value = float(_text(row.get(field), 20))
+            if 0 < value <= maximum:
+                specs[target] = round(value * factor, 1)
+        except (ValueError, OverflowError):
+            pass
     if any(engine):
         specs["engine"] = " / ".join(dict.fromkeys(x for x in engine if x))
     if specs.get("plant_country"):

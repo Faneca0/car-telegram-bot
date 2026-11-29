@@ -11,3 +11,5 @@ downloads/
 venv/
 *.log
 .pytest_cache/
+VALIDACAO*_privado.csv
+rappelconso_catalogue.json

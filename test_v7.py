@@ -1,0 +1,114 @@
+import io
+import os
+import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+from pypdf import PdfReader
+
+import bot
+import evidence_report
+import document_specs
+import investigation
+import pdf_report
+import research_plan
+import validar_20
+import vin_international
+
+VIN = '1HGCM82633A004352'
+OTHER = '1HGCM82633A004353'
+
+
+class Research(unittest.TestCase):
+    def test_regional_search_stops_at_quota(self):
+        result = {'results': [{'url': 'https://www.mobile.de/fahrzeuge/example',
+                               'content': 'Page sans enregistrement'}]}
+        with patch.dict(os.environ, {'CARBOT_VIN_EXTRA_SEARCHES': '3', 'CARBOT_RESEARCH_OLLAMA': '0'}), \
+                patch.object(vin_international.vp, 'enabled', return_value=True), \
+                patch.object(vin_international, '_search', side_effect=[('ok', result), ('quota', None)]) as search:
+            report = vin_international.lookup(VIN)
+        self.assertEqual(search.call_count, 2)
+        self.assertEqual(search.call_args.args[1], 'Germany')
+        self.assertEqual(report['attempts'][-1]['status'], 'quota')
+
+    def test_ollama_never_adds_untrusted_values(self):
+        with patch.dict(os.environ, {'CARBOT_RESEARCH_OLLAMA': '1'}), \
+                patch.object(research_plan, 'ask_local', return_value='["https://example.invalid"]') as ollama:
+            self.assertEqual(research_plan.plan(['NL'])[0], 'NL')
+        self.assertNotIn(VIN, str(ollama.call_args))
+
+    def test_multilingual_explicit_record(self):
+        payload = {'results': [{'url': 'https://www.autoscout24.fr/offres/example?tracking=123',
+                                'content': f'Numéro de châssis: {VIN}; Kilométrage: 68 000 km; Prix: 12 000 EUR'}]}
+        record, = vin_international.extract(payload, VIN)
+        self.assertEqual((record['km'], record['price_eur']), (68000, 12000))
+        self.assertNotIn('tracking', record['url'])
+        self.assertEqual(vin_international.extract(payload, OTHER), [])
+
+
+class Evidence(unittest.TestCase):
+    def test_document_specs_ignore_ambiguous_values_and_wrong_identity(self):
+        text = f'E: {VIN}\nP.1: 1598 cm³\nP.2: 85 kW\nP.2: 75 kW\nCO₂ WLTP: 130 g/km'
+        self.assertEqual(document_specs.extract(text, 'VIN', VIN), {
+            'displacement': '1598 cm³', 'co2_wltp': '130 g/km',
+        })
+        self.assertEqual(document_specs.extract(text, 'VIN', OTHER), {})
+
+    def test_electric_cost_uses_explicit_tariff(self):
+        result = investigation.ownership_cost(['eletrico 10000', '20', '0,25', '0', '200'])
+        self.assertIn('Carregamento/ano: 500,00 €', result)
+        self.assertIn('Total/ano: 700,00 €', result)
+
+    def test_battery_requires_explicit_measurement_date_and_identity(self):
+        text = f'VIN: {VIN}\nTest date: 2025-01-03\nSoH measured: 86,5%'
+        result = evidence_report.battery_measurement(text, 'VIN', VIN, {})
+        self.assertEqual(result['percent'], 86.5)
+        for candidate in (text + '\nSoH measured: 62%', text + f'\nVIN: {OTHER}',
+                          text.replace('measured', 'estimated'), text.replace('2025-01-03', '2035-01-03')):
+            self.assertIsNone(evidence_report.battery_measurement(candidate, 'VIN', VIN, {}))
+        self.assertIsNone(evidence_report.battery_measurement(text, 'PLATE', 'AB-12-CD', {}))
+
+    def test_coverage_separates_absence_from_risk(self):
+        review = evidence_report.assessment({}, {'mot': {'status': 'unavailable'}}, {})
+        self.assertEqual(review['risks'], [])
+        self.assertIn('fonte indisponível', dict(review['sources'])['DVSA MOT'])
+        self.assertIn('inspeção independente', review['recommendation'])
+
+    def test_chronology_counts_unique_records_and_limits_rendering(self):
+        listing = {'date': '2024-05-18', 'source': 'Standvirtual', 'km': 100000, 'price': 10500}
+        review = evidence_report.assessment({}, {}, {'listings': [listing] * 10000})
+        self.assertEqual(len(review['timeline']), 1)
+        self.assertIn('valor anunciado', review['timeline'][0][1])
+
+    def test_pdf_exports_user_visible_evidence(self):
+        pdf = pdf_report.render_pdf(VIN, 'Cronologia consolidada\nAvaliação de compra')
+        text = ''.join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)
+        self.assertIn('Avaliação de compra', text)
+
+
+class Export(unittest.IsolatedAsyncioTestCase):
+    async def test_pdf_rejects_snapshot_for_another_vehicle(self):
+        update = SimpleNamespace(effective_user=SimpleNamespace(id=1),
+                                 message=SimpleNamespace(reply_text=AsyncMock(), reply_document=AsyncMock()))
+        context = SimpleNamespace(user_data={'pdf_snapshot': {'selected': ('VIN', OTHER, 'other')}})
+        with patch.object(bot, '_allowed', return_value=True), \
+                patch.object(bot, '_active', return_value=('VIN', VIN, 'current')), \
+                patch.object(pdf_report, 'render_pdf') as render:
+            await bot.pdf_cmd(update, context)
+        render.assert_not_called()
+        update.message.reply_document.assert_not_awaited()
+
+
+class Validation(unittest.TestCase):
+    def test_paired_metrics_and_consent(self):
+        rows = [{'id': str(i), 'grupo': validar_20.GROUPS[i % 4], 'testado': 'sim',
+                 'autorizado': 'sim', 'eletrico': 'sim' if i == 1 else 'não',
+                 'vin_referencia': VIN, 'vin_bot': VIN, 'tempo_segundos': '1,5',
+                 'erros_dvsa': '0'} for i in range(20)]
+        count, versions = validar_20.paired(rows, rows)
+        self.assertEqual(count, 20)
+        self.assertEqual(versions[1][1]['tempo_segundos'], (20, 1.5))
+        self.assertEqual(versions[1][1]['erros_dvsa'], (20, 0))
+        rows[0]['autorizado'] = 'não'
+        with self.assertRaises(ValueError):
+            validar_20.paired(rows, rows)

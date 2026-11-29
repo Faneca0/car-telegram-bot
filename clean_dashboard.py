@@ -7,6 +7,7 @@ from visual_report import font, localized, market_values, section_map
 import history_sources as hs
 import investigation_pt
 import purchase_intel
+import evidence_report
 
 BG='#0A1423'; CARD='#142439'; LINE='#29415A'; INK='#F4F8FC'; MUTED='#AABCD0'; TEAL='#5EE8D2'; AMBER='#F5C778'; RED='#FFA0A1'
 W=1080; M=48; MAX_H=7800
@@ -109,14 +110,14 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         # Direct VIN route: display model-year as indicative instead of registration year.
         rows=[(l if l!='Ano' else 'Ano-modelo',v) for l,v in rows]
         for k,label in purchase_intel.LABELS.items():
-            if k not in labels and k not in ('make','model') and value(spec.get(k)):
+            if k not in labels and k not in ('make','model','electrification','battery_type','battery_kwh','charger_kw') and value(spec.get(k)):
                 rows.append(row(label,spec[k]))
         add('Ficha técnica',rows,'Descodificação indicativa do VIN.')
     else: add('Ficha técnica',rows)
     if not history.get('identity_conflict'):
         decoded, differences=purchase_intel.technical_rows(history.get('vpic'),spec)
         # Translate enumerated values using existing display helpers, preserve raw meaningful values.
-        add('Características pelo VIN',decoded,'Descodificação indicativa; ano-modelo e país de fabrico não equivalem à matrícula ou origem de importação.')
+        add('Características pelo VIN',[entry for entry in decoded if entry[0] not in {purchase_intel.LABELS[k] for k in ('electrification','battery_type','battery_kwh','charger_kw')}],'Descodificação indicativa; ano-modelo e país de fabrico não equivalem à matrícula ou origem de importação.')
         add('Divergências de identificação',differences,'Incompatibilidades a confirmar no DUA; não comprovam clonagem.')
     if photos.get('status') in ('ok','partial'):
         declared, contradictions = investigation_pt.compare(photos.get('technical_evidence') or {},spec)
@@ -275,6 +276,22 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
                 pictures.append((im.convert('RGB'),'Matrícula coincidente por OCR'))
         except (KeyError,ValueError,OSError,TypeError): pass
     add('Fotografias públicas',[],'Correspondência OCR indicativa; identidade, data e danos não certificados.',images=pictures)
+    decoded_specs = (history.get('vpic') or {}).get('specs', {})
+    if str(fields.get('specs_source', '')).startswith('NHTSA vPIC'):
+        decoded_specs = {**fields, **decoded_specs}
+    electric_keys = ('electrification', 'battery_type', 'battery_kwh', 'charger_kw')
+    if not history.get('identity_conflict') and any(decoded_specs.get(k) for k in electric_keys):
+        add('Elétrico ou híbrido · dados indicativos', [
+            row(purchase_intel.LABELS[k], value(decoded_specs[k]) + purchase_intel.UNITS.get(k, ''))
+            for k in electric_keys if value(decoded_specs.get(k))
+        ], 'Fonte NHTSA vPIC. Confirma a versão, a capacidade utilizável e o carregamento com o fabricante.')
+    if history.get('document_specs'):
+        add('Ficha técnica documental', history['document_specs'], 'Campos associados pelo utilizador. Confirma no original.')
+    if history.get('battery_rows'):
+        add('Bateria · SoH documental', history['battery_rows'], 'Confirma o relatório e o método de medição.')
+    if history.get('purchase_review'):
+        for title, rows, note in evidence_report.sections(history['purchase_review']):
+            add(title, rows, note)
     return out
 
 # Independent curated public model catalogue; no plate/VIN or provider payload sent.

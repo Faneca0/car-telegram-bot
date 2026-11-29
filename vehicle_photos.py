@@ -13,6 +13,7 @@ import ssl
 import time
 import warnings
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit, urljoin
 import requests
@@ -240,7 +241,7 @@ def collect(plate):
         else:
             break
     items,mentions=candidates(payloads,p)
-    photos=[]; hashes=set(); failures=0; checked=0; errors={}; downloaded=0
+    photos=[]; hashes=set(); verified_hashes=set(); failures=0; checked=0; errors={}; downloaded=0
     for url,source in items:
         if len(photos)>=MAX_PHOTOS:
             break
@@ -254,13 +255,16 @@ def collect(plate):
             image=verify_image(data,p)
             checked+=1
             if image:
-                photos.append({'data':image,'source':source})
+                digest = hashlib.sha256(image).digest()
+                if digest not in verified_hashes:
+                    verified_hashes.add(digest)
+                    photos.append({'data':image,'source':source})
         except Exception as exc:
             failures+=1
             reason=str(exc) if isinstance(exc,ImageFetchError) else type(exc).__name__
             errors[reason]=errors.get(reason,0)+1
     logging.getLogger(__name__).info('Tavily pedidos=%d estados=%s menções=%d candidatos=%d transferidos=%d OCR=%d fotos=%d erros=%s',len(statuses),statuses,mentions,len(items),downloaded,checked,len(photos),errors)
-    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listing_history.extract(payloads,p),'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':investigation_pt.public_vins(payloads,p),'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses)}
+    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listing_history.extract(payloads,p),'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':investigation_pt.public_vins(payloads,p),'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat()}
 
 
 def summary(result):
