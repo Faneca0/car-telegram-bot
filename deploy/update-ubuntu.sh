@@ -14,8 +14,11 @@ ref=$3
 venv=$(realpath -e -- "$root/${4:-.venv}")
 database=$(realpath -e -- "$root/${5:-car_reports.db}")
 case ${CARBOT_SYSTEMD_SCOPE:-user} in
-    user) systemd=(systemctl --user) ;;
-    system) systemd=(sudo systemctl) ;;
+    user) systemd=(systemctl --user); service_control=("${systemd[@]}") ;;
+    system)
+        systemd=("$(command -v systemctl)")
+        service_control=(sudo -n "${systemd[@]}")
+        ;;
     *) echo "CARBOT_SYSTEMD_SCOPE deve ser user ou system." >&2; exit 2 ;;
 esac
 [[ $service =~ ^[a-zA-Z0-9@._-]+\.service$ ]]
@@ -37,8 +40,8 @@ if ! command -v tesseract >/dev/null \
         || ! tesseract --list-langs 2>/dev/null | grep -Fxq por \
         || ! tesseract --list-langs 2>/dev/null | grep -Fxq eng \
         || [[ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]]; then
-    sudo apt-get update
-    sudo apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-eng fonts-dejavu-core
+    sudo -n apt-get update
+    sudo -n apt-get install -y tesseract-ocr tesseract-ocr-por tesseract-ocr-eng fonts-dejavu-core
 fi
 
 backup_root="${XDG_STATE_HOME:-$HOME/.local/state}/carbot/backups"
@@ -62,7 +65,7 @@ cleanup() {
     if (( status != 0 && stopped )); then
         set +e
         rollback_failed=0
-        "${systemd[@]}" stop "$service" || rollback_failed=1
+        "${service_control[@]}" stop "$service" || rollback_failed=1
         if (( code_changed )); then
             if [[ -n $old_branch ]]; then
                 git -C "$root" switch --no-overwrite-ignore "$old_branch" || rollback_failed=1
@@ -91,7 +94,7 @@ with closing(sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True))
 PY
         fi
         if (( ! rollback_failed )); then
-            "${systemd[@]}" start "$service" || rollback_failed=1
+            "${service_control[@]}" start "$service" || rollback_failed=1
             "${systemd[@]}" is-active --quiet "$service" || rollback_failed=1
         fi
         if (( rollback_failed )); then
@@ -136,7 +139,7 @@ tar --exclude='./.git' --exclude="./${venv#"$root/"}" --exclude="./${database#"$
     --exclude="./${database#"$root/"}-wal" --exclude="./${database#"$root/"}-shm" \
     -C "$root" -czf "$backup/checkout.tar.gz" .
 stopped=1
-"${systemd[@]}" stop "$service"
+"${service_control[@]}" stop "$service"
 "$python_base" - "$database" "$backup/carbot.sqlite" <<'PY'
 import sqlite3
 import sys
@@ -161,7 +164,7 @@ if [[ -f $stage/rappelconso_catalogue.json ]]; then
     catalogue_changed=1
     mv -- "$stage/rappelconso_catalogue.json" "$catalogue"
 fi
-"${systemd[@]}" start "$service"
+"${service_control[@]}" start "$service"
 sleep 5
 "${systemd[@]}" is-active --quiet "$service"
 echo "CarBot atualizado para $target. Cópia de segurança: $backup"
