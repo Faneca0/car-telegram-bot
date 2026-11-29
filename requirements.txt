@@ -4,3 +4,4 @@ pypdf>=6.21.3,<7
 Pillow>=12.3,<13
 PyMuPDF>=1.26.7,<2
 pytesseract>=0.3.13,<1
+reportlab>=4,<5
