@@ -9,6 +9,8 @@ Bot privado de investigação automóvel. Introduz uma matrícula portuguesa ou 
 - `/custo eletrico 15000 | 18 | 0,24 | 0 | 250` estima o custo com os valores indicados pelo utilizador, em km/ano, kWh/100 km, €/kWh, IUC/ano e manutenção/ano.
 - Documentos são opcionais. O PDF é lido localmente e o bot pede confirmação antes de associar campos, quilometragens ou uma medição de bateria. Para SoH, inclui o VIN, a data explícita do teste e o valor percentual explicitamente identificado como medido. Com identidade coincidente, também lê a data explícita da matrícula portuguesa e o país de proveniência quando o rótulo e o país são reconhecidos. A primeira matrícula e o país de fabrico continuam a ser dados distintos. O bot não autentica o documento. `/apagarregistos CONFIRMAR` elimina os registos pessoais e os novos dados técnicos documentais do veículo selecionado.
 
+Com consumo elétrico homologado num documento associado, o dossiê apresenta um cenário automático de energia para 15 000 km elétricos por ano. Configura `CARBOT_ELECTRIC_TARIFF_EUR_KWH` no servidor para incluir os euros. O cenário exclui perdas de carregamento e taxas fixas.
+
 O orçamento de importação aparece automaticamente quando um documento associado indica proveniência estrangeira ou custos orçamentados, sem haver data de matrícula portuguesa associada. Usa o preço pedido já declarado ou um preço recente de anúncio estrangeiro associado por VIN independente, e montantes explicitamente identificados como estimativas. Um imposto por apurar deixa o orçamento em subtotal.
 
 ## Atualização no Ubuntu

@@ -8,6 +8,7 @@ import history_sources as hs
 import investigation_pt
 import purchase_intel
 import evidence_report
+from portugal_costs import electric_scenario
 from document_specs import FIELDS as DOCUMENT_FIELDS, BUDGET_FIELDS, ELECTRIC_FIELDS, IMPORT_FIELDS
 
 BG='#0A1423'; CARD='#142439'; LINE='#29415A'; INK='#F4F8FC'; MUTED='#AABCD0'; TEAL='#5EE8D2'; AMBER='#F5C778'; RED='#FFA0A1'
@@ -298,6 +299,8 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         'Dados de documentos associados. País de proveniência refere-se à origem declarada, não ao fabrico.')
     add('Bateria e carregamento · dados documentais', electric_document_rows,
         'Especificações dos documentos associados. O SoH exige uma medição própria.')
+    add('Carregamento · estimativa anual', electric_scenario(electric_document_rows),
+        'Cenário de 15 000 km elétricos/ano, com consumo homologado. Perdas de carregamento e taxas fixas excluídas.')
     add('Orçamento de importação', history.get('import_budget', []),
         'Estimativa a partir do preço pedido e dos montantes dos documentos associados. Confirma o ISV e o IVA aplicáveis com a AT.')
     add('Inspeções documentais', history.get('document_inspections', []),

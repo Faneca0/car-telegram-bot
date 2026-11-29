@@ -126,6 +126,20 @@ class Evidence(unittest.TestCase):
         self.assertEqual(len(rows), 2)
         self.assertTrue(all('incompatíveis' in value for _, value in rows))
 
+    def test_automatic_electric_budget_in_independent_pdf(self):
+        import portugal_costs
+
+        data = [('Consumo elétrico homologado', '18.4 kWh/100 km')]
+        with patch.dict(os.environ, {'CARBOT_ELECTRIC_TARIFF_EUR_KWH': '0,25'}):
+            blocks = clean_dashboard.independent_pdf_blocks({}, {'document_specs': data}, {})
+        pdf = pdf_report.blocks_text(blocks)
+        self.assertIn('Energia anual estimada · 2 760,0 kWh', pdf)
+        self.assertIn('Custo anual estimado · 690,00 €', pdf)
+        with patch.dict(os.environ, {'CARBOT_ELECTRIC_TARIFF_EUR_KWH': ''}):
+            self.assertIn('tarifa não configurada', dict(portugal_costs.electric_scenario(data))['Custo de carregamento'])
+            self.assertEqual(portugal_costs.electric_scenario(
+                [('Consumo elétrico homologado', 'Documentos associados divergem')]), [])
+
     def test_electric_cost_uses_explicit_tariff(self):
         result = investigation.ownership_cost(['eletrico 10000', '20', '0,25', '0', '200'])
         self.assertIn('Carregamento/ano: 500,00 €', result)
