@@ -1,6 +1,6 @@
 # CarBot V7
 
-Bot privado de investigação automóvel. Introduz uma matrícula portuguesa ou VIN no Telegram. O dossiê indica que fontes responderam, as datas disponíveis e o grau de confirmação dos registos. Usa `/pdf` depois de gerar o dossiê para exportar a informação independente. Dados MyCarPlate ficam fora da exportação.
+Bot privado de investigação automóvel. Introduz uma matrícula portuguesa ou VIN no Telegram. O dossiê indica que fontes responderam, as datas disponíveis e o grau de confirmação dos registos. Usa `/pdf` depois de gerar o dossiê para exportar a informação independente. Dados MyCarPlate ficam fora da exportação. Os preços anunciados e declarados com datas distintas podem aparecer em gráficos separados quando não há valores incompatíveis na mesma data.
 
 ## Pesquisa local e internacional
 

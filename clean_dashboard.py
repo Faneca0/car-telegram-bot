@@ -192,13 +192,18 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
             if e.get('photos'): ar.append(row('Fotos indicadas',e['photos']))
         for e in a.get('sales',[]): ar.append(row(join(date_label(e.get('date')),e.get('platform')),join(e.get('status'),str(e['price'])+' (moeda não confirmada)' if e.get('price') is not None else '')))
         add('Leilões e danos declarados',ar,'Danos declarados em leilão; não equivalem a sinistro confirmado.')
-    web=history.get('vin_web') or {}; wr=[]
+    web=history.get('vin_web') or {}; wr=[]; web_prices=set()
     if web.get('status')=='ok':
         for e in web.get('records',[]):
             if e.get('category') not in ('Leilão','Anúncio'): continue
             details=join('Lote '+value(e.get('lot')) if value(e.get('lot')) else '',num(e['km'])+' km · declarados' if type(e.get('km'))==int else '', num(e['price_eur'])+' € · anunciados' if type(e.get('price_eur'))==int else '', 'Dano declarado: '+value(e['damage']) if value(e.get('damage')) else '')
             if details: wr.append(row(join(e['category'],date_label(e.get('date'))),details))
+            stamp = hs.day(e.get('date'))
+            if e['category'] == 'Anúncio' and stamp and type(e.get('price_eur')) is int and e['price_eur'] > 0:
+                web_prices.add((date.fromisoformat(stamp), e['price_eur']))
         add('Registos públicos por VIN',wr,'Correspondências textuais; não certificam venda, sinistro ou quilometragem.')
+        if wr and len(web_prices) >= 2 and len(web_prices) == len({stamp for stamp, _ in web_prices}):
+            out[-1]['price_chart'] = ('price', sorted(web_prices))
     stats=hs.mot_summary(mot)
     if stats and stats['tests']:
         mr=[row('Inspeções',stats['tests']),row('Aprovações',stats['passed']),row('Reprovações',stats['failed'])]

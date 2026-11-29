@@ -302,6 +302,22 @@ class ReportPresentation(unittest.TestCase):
         self.assertEqual(clean_dashboard.compact_blocks([ficha, document])[0]['rows'],
                          [('Cilindrada', 'Por confirmar no DUA')])
 
+    def test_independent_pdf_has_vector_price_chart_for_exact_vin_history(self):
+        history = {'vin_web': {'status': 'ok', 'records': [
+            {'category': 'Anúncio', 'date': '2025-01-03', 'price_eur': 10000},
+            {'category': 'Anúncio', 'date': '2025-01-10', 'price_eur': 9500},
+            {'category': 'Leilão', 'date': '2025-01-11', 'price_eur': 5000},
+        ]}}
+        blocks = clean_dashboard.independent_pdf_blocks({}, history, {})
+        series = pdf_report.price_series(blocks)
+        self.assertEqual([price for _, price in series[0][1]], [10000, 9500])
+        pdf = pdf_report.render_pdf(VIN, pdf_report.blocks_text(blocks), prices=series)
+        text = ''.join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)
+        self.assertIn('Preços anunciados · pesquisa por VIN', text)
+        self.assertIn('03/01/2025', text)
+        history['vin_web']['records'].append({'category': 'Anúncio', 'date': '2025-01-10', 'price_eur': 14000})
+        self.assertEqual(pdf_report.price_series(clean_dashboard.independent_pdf_blocks({}, history, {})), [])
+
     def test_pdf_keeps_independent_documents_and_omits_recall_matches(self):
         history = {'document_specs': [('Cilindrada', '1197 cm³')],
                    'battery_rows': [('2025-01-03', '86%')],

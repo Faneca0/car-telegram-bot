@@ -713,6 +713,7 @@ async def _report(msg, context, kind, identifier, key):
             context.user_data['pdf_snapshot'] = {
                 'selected': selected, 'created': time.monotonic(),
                 'report': export_text, 'pages': export_pages, 'photos': export_photos,
+                'prices': pdf_report.price_series(pdf_blocks),
             }
     except Exception as exc:
         logger.warning("Dossiê visual indisponível: %s", type(exc).__name__)
@@ -1200,7 +1201,7 @@ async def pdf_cmd(update, context):
         return
     try:
         data = await asyncio.to_thread(pdf_report.render_pdf, selected[1], snapshot['report'], snapshot['pages'],
-                                       photos=snapshot.get('photos', ()))
+                                       photos=snapshot.get('photos', ()), prices=snapshot.get('prices', ()))
     except (ValueError, OSError, ImportError):
         await _reply(update.message, 'Exportação PDF indisponível. Tenta novamente após gerar o relatório.')
         return
