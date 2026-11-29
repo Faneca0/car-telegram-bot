@@ -138,6 +138,38 @@ class Evidence(unittest.TestCase):
         self.assertIn('Avaliação de compra', text)
 
 
+class ForeignHistory(unittest.TestCase):
+    def test_histovec_pdf_imports_table_with_its_source(self):
+        from analyzer import parse_pdf_detailed
+        from pathlib import Path
+        from reportlab.pdfgen import canvas
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / 'exemplo.pdf'
+            pdf = canvas.Canvas(str(path))
+            for index, line in enumerate([
+                'HistoVec - Rapport', f'Numéro VIN: {VIN}', 'Date | Kilométrage',
+                '08/06/2025 | 123 456 km', '08/06/2025 | 123 456 km',
+                'Historique administratif', '09/06/2025 | 5 km',
+            ]):
+                pdf.drawString(40, 770 - index * 18, line)
+            pdf.save()
+            event, = parse_pdf_detailed(str(path), enable_ocr=False)['events']
+        self.assertEqual((event['date'], event['mileage'], event['source'], event['vin']),
+                         ('2025-06-08', 123456, 'HistoVec', VIN))
+        self.assertFalse(event['verified'])
+
+    def test_car_pass_rejects_missing_or_conflicting_vin_and_fuzzy_rows(self):
+        from foreign_history import readings
+
+        table = 'Car-Pass\nDatum | Kilometerstand\n08/06/2025 123.456 km'
+        self.assertEqual(readings([table], 'digest', ['ocr']), [])
+        self.assertEqual(readings([table + f'\nChassisnummer: {VIN}\nVIN: {OTHER}'], 'digest', ['ocr']), [])
+        text = table + f'\nChassisnummer: {VIN}\n08/06/2025 12 km na onderhoud'
+        event, = readings([text], 'digest', ['ocr'])
+        self.assertEqual((event['source'], event['method'], event['mileage']), ('Car-Pass', 'ocr', 123456))
+
 class ReportPresentation(unittest.TestCase):
     def test_compact_keeps_real_values_and_hides_redundant_rows(self):
         items = [

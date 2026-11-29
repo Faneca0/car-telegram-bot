@@ -1124,6 +1124,10 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply(msg, f"{len(events)} leituras candidatas. Nenhum registo guardado: seleciona VIN ou matrícula e reenvia o PDF.")
         return
     kind, identifier, key = selected
+    foreign = any(e.get('source') in ('HistoVec', 'Car-Pass') for e in events)
+    if kind != 'VIN' and foreign:
+        await _reply(msg, 'Seleciona o VIN do próprio veículo e reenvia o HistoVec ou Car-Pass.')
+        return
     if any(not _identity_ok(e, kind, identifier) for e in events):
         await _reply(msg, "Identidade incompatível ou ambígua no PDF. Não foi associado ao veículo.")
         return
@@ -1147,16 +1151,17 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not specs and not measurement and not usable and not doc_evidence['mentions'] and not doc_evidence['vin']:
         await _reply(msg, "Nenhuma leitura real com data utilizável ou menção documental com identidade coincidente foi encontrada. Não foram acrescentados registos.")
         return
-    preview = "\n".join(f"{_event_date(e)} — {e['mileage']:,} km (pág. {e.get('page', '?')})".replace(",", " ") for e in usable[:15])
+    limit = 60 if foreign else 15
+    preview = "\n".join(f"{_event_date(e)} — {e['mileage']:,} km (pág. {e.get('page', '?')})".replace(",", " ") for e in usable[:limit])
     if usable:
-        await _reply(msg, f"Leituras candidatas para {identifier}:\n{preview}" + (f"\nMais {len(usable)-15} leituras." if len(usable)>15 else "") + "\nConfirma no original; não são leituras verificadas.")
+        await _reply(msg, f"Leituras candidatas para {identifier}:\n{preview}" + (f"\nMais {len(usable)-limit} leituras." if len(usable)>limit else "") + "\nConfirma no original; não são leituras verificadas.")
     if doc_evidence['mentions']:
         await _reply(msg,"Menções encontradas (não comprovam ocorrências):\n"+"\n".join(f"• {e['label']} — {e['date'] or 'sem data'}" for e in doc_evidence['mentions']))
     if doc_evidence['vin']:
         await _reply(msg,"VIN encontrado no mesmo documento: "+doc_evidence['vin']+". Confirma que corresponde ao veículo antes de associar.")
     # Evita guardar texto integral ou bytes na memória de confirmações.
-    if len(usable) > 15:
-        await _reply(msg, "Divide o PDF em documentos com até 15 leituras para poderes confirmar todas.")
+    if len(usable) > limit:
+        await _reply(msg, f"Para associar este PDF, cada excerto precisa da identificação e de até {limit} leituras para confirmação.")
         return
     token = _pending(context, update.effective_user.id, {"kind": "pdf", "selected": selected, "events": usable, "source": name, "doc_evidence": doc_evidence})
     await msg.reply_text(f"Associar os dados candidatos do documento a {identifier}?",

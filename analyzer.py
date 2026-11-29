@@ -219,7 +219,7 @@ def parse_pdf_detailed(file_path: str, *, enable_ocr: bool = True, force_ocr: bo
         if not 1 <= len(reader.pages) <= MAX_PAGES:
             raise DocumentError("PDF sem páginas ou acima do limite de 100 páginas.")
         digest = hashlib.sha256(data).hexdigest()
-        events, texts, issues = [], [], []
+        events, texts, methods, issues = [], [], [], []
         chars = 0
         for index, page in enumerate(reader.pages):
             text = ""
@@ -245,7 +245,14 @@ def parse_pdf_detailed(file_path: str, *, enable_ocr: bool = True, force_ocr: bo
             if chars > MAX_TEXT:
                 raise DocumentError("Texto extraído acima do limite; divide o PDF.")
             texts.append(text)
+            methods.append(method)
             events.extend(_parse_page(text, path.name, index + 1, method, digest))
+        from foreign_history import readings
+        foreign = readings(texts, digest, methods)
+        if foreign is not None:
+            events = foreign
+            if not events:
+                issues.append("HistoVec ou Car-Pass detetado. Verifica o VIN e a tabela de quilometragem no original.")
         if not events:
             issues.append("Nenhuma leitura candidata extraída; verifica o documento manualmente.")
         return {"events": events, "full_text": "\n".join(texts), "warnings": issues,
