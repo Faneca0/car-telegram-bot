@@ -197,6 +197,29 @@ class GermanInspection(unittest.TestCase):
         self.assertEqual(inspection_rows(readings([failed, approved], 'digest', ['ocr', 'ocr'])), [])
         self.assertEqual(inspection_rows(readings([base], 'digest', ['ocr'])), [])
 
+    def test_explicit_defect_counts_reach_pdf_including_zero(self):
+        from foreign_history import readings, inspection_rows
+        text = (f'DEKRA\nUntersuchungsbericht\nFahrgestellnummer: {VIN}\n'
+                'Prüfdatum: 08.06.2025\nKilometerstand: 123.456 km\n'
+                'Anzahl geringer Mängel: 0\nAnzahl erheblicher Mängel: 2\ngefährliche Mängel')
+        event, = readings([text], 'digest', ['ocr'])
+        self.assertEqual(event['inspection_defects'], {'minor': 0, 'major': 2})
+        import database
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as folder, patch.object(database, 'DB_NAME', str(Path(folder) / 'test.db')):
+            database.init_db()
+            database.upsert_vehicle(VIN, {})
+            self.assertEqual(bot._store_candidates(VIN, [event], 'VIN', VIN, 'relatorio.pdf'), (1, 0))
+            _, stored = database.get_vehicle_data(VIN)
+            persisted = bot._read_events(stored)
+        export = pdf_report.blocks_text(clean_dashboard.independent_pdf_blocks(
+            {}, {'document_inspections': inspection_rows(persisted)}, {},
+        ))
+        self.assertIn('Deficiências ligeiras: 0', export)
+        self.assertIn('Deficiências graves: 2', export)
+        self.assertNotIn('Deficiências perigosas', export)
+
     def test_mismatched_pdfs_do_not_pair_data_across_pages(self):
         from foreign_history import readings
         page = f'DEKRA\nHauptuntersuchung\nFahrgestellnummer: {VIN}'

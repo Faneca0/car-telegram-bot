@@ -46,7 +46,7 @@ import purchase_intel
 import clean_dashboard
 import evidence_report
 import document_specs
-from foreign_history import DOCUMENT_SOURCES, inspection_label, inspection_rows
+from foreign_history import DOCUMENT_SOURCES, inspection_label, inspection_rows, defect_counts, DEFECT_LABELS
 import pdf_report
 from visual_report import render_dashboard, format_sections, section_map, summary_text
 import io
@@ -356,7 +356,7 @@ def _read_events(events):
                 meta = json.loads(details[len(META_PREFIX):])
                 if not isinstance(meta, dict) or meta.get("mileage_kind") != "odometer":
                     raise ValueError
-                for field in ("vin", "plate", "page", "source_hash", "method", "mileage_kind", "unit"):
+                for field in ("vin", "plate", "page", "source_hash", "method", "mileage_kind", "unit", "inspection_defects"):
                     if field in meta:
                         event[field] = meta[field]
                 event["verified"] = False
@@ -396,6 +396,9 @@ def _store_candidates(key, events, kind, identifier, source_default):
             skipped += 1
             continue
         meta = {k: event[k] for k in ("vin", "plate", "page", "source_hash", "method") if k in event}
+        defects = defect_counts(event)
+        if defects:
+            meta['inspection_defects'] = defects
         meta.update(mileage_kind="odometer", unit="km", details=str(event.get("details") or "")[:1000])
         add_event(key, day, str(event.get("type") or "Registo")[:100], km, source,
                   META_PREFIX + json.dumps(meta, ensure_ascii=False), reliability="baixa")
@@ -623,7 +626,7 @@ async def _report(msg, context, kind, identifier, key):
     measurements = []
     if kind != 'UK' and not history.get('identity_conflict'):
         history['document_specs'] = document_specs.display(stored)
-        history['document_inspections'] = inspection_rows(stored)
+        history['document_inspections'] = inspection_rows(all_events)
         declared_profile = (vehicle or {}).get(PROFILE) or {}
         history['import_budget'] = document_specs.import_budget(
             history['document_specs'], declared_profile.get('price'),
@@ -1165,6 +1168,9 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         status = inspection_label(event)
         if status:
             reading += f" · {event['source']}: {status} (indicado no documento)"
+        counts = defect_counts(event)
+        if counts:
+            reading += ' · ' + ', '.join(f'{DEFECT_LABELS[code]}: {count}' for code, count in counts.items())
         preview_rows.append(f"{reading} (pág. {event.get('page', '?')})")
     preview = '\n'.join(preview_rows)
     if usable:

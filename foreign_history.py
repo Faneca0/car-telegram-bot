@@ -18,6 +18,16 @@ RESULTS = {
     'bestanden': 'Aprovada', 'ohne mängel': 'Aprovada sem deficiências indicadas',
     'nicht bestanden': 'Reprovada', 'plakette nicht zugeteilt': 'Reprovada',
 }
+DEFECT_COUNT = re.compile(
+    r'^\s*anzahl\s+(geringer|erheblicher|gefährlicher)\s+mängel\s*[:=]\s*([0-9]{1,2})\s*$', re.I,
+)
+DEFECT_LABELS = {
+    'minor': 'Deficiências ligeiras',
+    'major': 'Deficiências graves',
+    'dangerous': 'Deficiências perigosas',
+}
+DEFECT_CODES = {'geringer': 'minor', 'erheblicher': 'major', 'gefährlicher': 'dangerous'}
+
 INSPECTION_TYPE = 'Inspeção documental: '
 INSPECTORS = frozenset(('TÜV', 'DEKRA'))
 DOCUMENT_SOURCES = frozenset(('HistoVec', 'Car-Pass', 'TÜV', 'DEKRA'))
@@ -107,6 +117,7 @@ def inspection_readings(pages, digest, methods, source):
         return []
     result = {}
     outcomes = {}
+    counts = {}
     for number, (page, method) in enumerate(zip(pages, methods), 1):
         if not INSPECTION_REPORT.search(page):
             continue
@@ -124,6 +135,12 @@ def inspection_readings(pages, digest, methods, source):
         page_outcomes = {RESULTS.get(match.group(1).casefold()) for line in lines
                          if (match := INSPECTION_RESULT.fullmatch(line))}
         outcomes.setdefault(key, set()).update(page_outcomes)
+        defect_values = counts.setdefault(key, {})
+        for line in lines:
+            match = DEFECT_COUNT.fullmatch(line)
+            if match:
+                code = DEFECT_CODES[match.group(1).casefold()]
+                defect_values.setdefault(code, set()).add(int(match.group(2)))
         result.setdefault(key, {
             'date': stamp.isoformat(), 'mileage': km, 'mileage_kind': 'odometer',
             'unit': 'km', 'vin': vin, 'source': source, 'source_hash': digest,
@@ -133,6 +150,9 @@ def inspection_readings(pages, digest, methods, source):
         candidates = outcomes[key]
         if len(candidates) == 1 and None not in candidates:
             event['type'] = INSPECTION_TYPE + next(iter(candidates))
+        defects = {code: next(iter(values)) for code, values in counts[key].items() if len(values) == 1}
+        if defects:
+            event['inspection_defects'] = defects
     return list(result.values())
 
 
@@ -146,16 +166,39 @@ def inspection_label(event):
     return None
 
 
+
+def defect_counts(event):
+    counts = event.get('inspection_defects')
+    if event.get('source') not in INSPECTORS or not isinstance(counts, dict):
+        return {}
+    return {code: count for code, count in counts.items()
+            if code in DEFECT_LABELS and type(count) is int and 0 <= count <= 99}
+
+
 def inspection_rows(events):
     from history_sources import day
 
     results = {}
     for event in events:
         status = inspection_label(event)
+        counts = defect_counts(event)
         stamp = day(event.get('event_date') or event.get('date'))
-        if status and stamp:
-            results.setdefault((stamp, event['source']), set()).add(status)
-    return [
-        (stamp, source + ' · ' + (next(iter(values)) if len(values) == 1 else 'Resultados documentais divergentes'))
-        for (stamp, source), values in sorted(results.items(), reverse=True)[:12]
-    ]
+        if not stamp or not (status or counts):
+            continue
+        group = results.setdefault((stamp, event['source']), {})
+        if status:
+            group.setdefault('status', set()).add(status)
+        for code, count in counts.items():
+            group.setdefault(code, set()).add(count)
+    rows = []
+    for (stamp, source), group in sorted(results.items(), reverse=True)[:12]:
+        parts = [source]
+        statuses = group.get('status', set())
+        if statuses:
+            parts.append(next(iter(statuses)) if len(statuses) == 1 else 'Resultados documentais divergentes')
+        for code, label in DEFECT_LABELS.items():
+            values = group.get(code, set())
+            if values:
+                parts.append(f'{label}: ' + (str(next(iter(values))) if len(values) == 1 else 'contagens divergentes'))
+        rows.append((stamp, ' · '.join(parts)))
+    return rows
