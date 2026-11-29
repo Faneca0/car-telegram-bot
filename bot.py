@@ -49,7 +49,7 @@ import document_specs
 import pdf_report
 from visual_report import render_dashboard, format_sections, section_map, summary_text
 import io
-from investigation import rdw_lookup, rdw_report, ownership_cost
+from investigation import rdw_lookup, rdw_report, ownership_cost, import_cost
 
 logger = logging.getLogger(__name__)
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()
@@ -750,7 +750,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Podes enviar PDFs, fotografias e anúncios. Os documentos não são considerados verificados automaticamente.\n\n"
         "/novo — limpar seleção e notas da sessão\n/relatorio — relatório local do veículo selecionado\n"
         "/ia — ativar/desativar IA local nesta sessão\n/dados — indicar marca, modelo, ano e motor\n/valor — avaliar preço de mercado\n/fontes — consultas gratuitas\n"
-        "/investigar — histórico disponível (NL automático)\n/pesquisa — atualizar dossiê\n/km — registar leitura declarada\n/custo — estimar despesas de utilização\n"
+        "/investigar — histórico disponível (NL automático)\n/pesquisa — atualizar dossiê\n/km — registar leitura declarada\n/custo — estimar despesas de utilização\n/importacao — orçamentar a importação\n"
         "/convite — link de acesso (proprietário).\n/entrar — desbloquear\n/bloquear — fechar sessão.\n\nNão envies dados pessoais desnecessários.")
 
 
@@ -881,6 +881,18 @@ async def cost_cmd(update, context):
         await _reply(update.message, ownership_cost([p.strip() for p in " ".join(context.args).split("|")]))
     except ValueError as exc:
         await _reply(update.message, str(exc) + "\nExemplo: /custo 15000 | 6 | 1,70 | 150 | 500")
+
+
+async def import_cost_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    parts = [part.strip() for part in ' '.join(context.args).split('|')]
+    try:
+        report = import_cost(parts)
+    except ValueError as exc:
+        report = str(exc) + '\nExemplo: /importacao 12000 | 800 | 300 | - | 0'
+    await _reply(update.message, report)
+
 
 
 async def mileage_cmd(update, context):
@@ -1308,7 +1320,7 @@ def main():
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("importacao", import_cost_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))

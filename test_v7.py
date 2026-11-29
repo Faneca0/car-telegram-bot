@@ -216,6 +216,29 @@ class ReportPresentation(unittest.TestCase):
         self.assertNotIn('PROTECTED MATCH', text)
 
 
+class ImportBudget(unittest.IsolatedAsyncioTestCase):
+    def test_missing_tax_is_not_zero_and_entered_zero_is_retained(self):
+        partial = investigation.import_cost(['12000', '800', '300', '-', '0'])
+        self.assertIn('ISV indicado: por apurar', partial)
+        self.assertIn('Subtotal conhecido: 13 100,00 €', partial)
+        self.assertNotIn('Total estimado', partial)
+        full = investigation.import_cost(['12000', '800,50', '300', '1000', '0'])
+        self.assertIn('Total estimado até à legalização: 14 100,50 €', full)
+        for value in ('1.000', '-10', 'NaN'):
+            with self.assertRaises(ValueError):
+                investigation.import_cost(['12000', '800', '300', value, '0'])
+
+    async def test_import_command_respects_authorization(self):
+        update = SimpleNamespace(message=SimpleNamespace())
+        context = SimpleNamespace(args=['12000', '|', '800', '|', '300', '|', '-', '|', '0'])
+        with patch.object(bot, '_allowed', return_value=False), patch.object(bot, '_reply') as reply:
+            await bot.import_cost_cmd(update, context)
+        reply.assert_not_called()
+        with patch.object(bot, '_allowed', return_value=True), patch.object(bot, '_reply') as reply:
+            await bot.import_cost_cmd(update, context)
+        self.assertIn('Subtotal conhecido', reply.await_args.args[1])
+
+
 class Export(unittest.IsolatedAsyncioTestCase):
     async def test_pdf_rejects_snapshot_for_another_vehicle(self):
         update = SimpleNamespace(effective_user=SimpleNamespace(id=1),
