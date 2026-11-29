@@ -12,7 +12,19 @@ def filename(identifier):
     return 'CarBot_' + (re.sub(r'[^A-Z0-9-]', '', str(identifier).upper())[:32] or 'veiculo') + '.pdf'
 
 
-def render_pdf(identifier, report, dashboard=None, *, generated_on=None):
+def blocks_text(blocks):
+    sections = []
+    for block in blocks:
+        if block['rows']:
+            lines = [f"{len(sections) + 1}. {block['title']}"]
+            lines.extend(f'{label} · {value}' for label, value in block['rows'])
+            if block['note']:
+                lines.append(block['note'])
+            sections.append('\n'.join(lines))
+    return '\n\n'.join(sections) or 'Sem informação disponível para exportar.'
+
+
+def render_pdf(identifier, report, dashboard=None, *, generated_on=None, photos=()):
     if not isinstance(report, str) or not report.strip() or len(report) > MAX_REPORT:
         raise ValueError('Dossiê vazio ou acima do limite de exportação.')
     # Lazy imports: a missing optional PDF dependency never stops the Telegram bot.
@@ -60,12 +72,22 @@ def render_pdf(identifier, report, dashboard=None, *, generated_on=None):
             story.extend([Spacer(1, 5), Image(stream, width=width*scale, height=height*scale), PageBreak()])
         except (OSError, ValueError, TypeError):
             pass  # Export the complete text even when an image cannot be embedded.
+    if photos:
+        story.append(para('Fotografias da pesquisa pública', 'heading'))
+        for picture, caption in photos[:3]:
+            thumbnail = picture.copy()
+            thumbnail.thumbnail((420, 230))
+            stream = BytesIO()
+            thumbnail.save(stream, format='PNG')
+            stream.seek(0)
+            story.extend([Image(stream, width=thumbnail.width, height=thumbnail.height),
+                          para(caption + ' · associação indicativa', 'note')])
     for line in report.splitlines():
         line = line.strip()
         if not line:
             story.append(Spacer(1, 4))
         else:
-            style = 'heading' if re.match(r'^[1-7]\. ', line) else 'body'
+            style = 'heading' if re.match(r'^\d+\. ', line) else 'body'
             story.append(para(line, style))
     def decorate(canvas, document):
         w, h = A4

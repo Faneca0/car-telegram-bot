@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 from pypdf import PdfReader
 
 import bot
+import clean_dashboard
 import evidence_report
 import document_specs
 import investigation
@@ -112,6 +113,31 @@ class Evidence(unittest.TestCase):
         pdf = pdf_report.render_pdf(VIN, 'Cronologia consolidada\nAvaliação de compra')
         text = ''.join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)
         self.assertIn('Avaliação de compra', text)
+
+
+class ReportPresentation(unittest.TestCase):
+    def test_compact_keeps_real_values_and_hides_redundant_rows(self):
+        items = [
+            {'title': 'Ficha técnica', 'rows': [('Potência', '86 hp'), ('Potência (kW)', '63 kW'),
+                                                ('Versão possível', 'Catálogo')], 'images': []},
+            {'title': 'Validação técnica', 'rows': [('Cilindrada', 'Confirmar no DUA')], 'images': []},
+            {'title': 'Estado da investigação', 'rows': [('Leilões', 'Sem estado')], 'images': []},
+        ]
+        compact = clean_dashboard.compact_blocks(items)
+        self.assertEqual(compact[0]['rows'], [('Potência', '86 hp')])
+        self.assertEqual([block['title'] for block in compact], ['Ficha técnica', 'Validação técnica'])
+
+    def test_pdf_keeps_independent_documents_and_omits_recall_matches(self):
+        history = {'document_specs': [('Cilindrada', '1197 cm³')],
+                   'battery_rows': [('2025-01-03', '86%')],
+                   'recalls': {'status': 'ok', 'records': [{'reason': 'PROTECTED MATCH'}], 'total': 1}}
+        photos = {'status': 'ok', 'listings': [{'source': 'OLX', 'price': 9000, 'date': '2025-01-03'}]}
+        blocks = clean_dashboard.independent_pdf_blocks({}, history, photos)
+        pdf = pdf_report.render_pdf(VIN, pdf_report.blocks_text(blocks))
+        text = ''.join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)
+        for value in ('1197', '86%', '9 000', 'RappelConso'):
+            self.assertIn(value, text)
+        self.assertNotIn('PROTECTED MATCH', text)
 
 
 class Export(unittest.IsolatedAsyncioTestCase):

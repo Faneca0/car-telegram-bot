@@ -417,6 +417,9 @@ def render(identifier, fields, analysis, report, provider=None, history=None, ph
         text(M+24,y+72,'Frente ↑',23,MUTED)
         text(M+24,y+259,'A amarelo: zonas suspeitas · restantes zonas não avaliadas',22,AMBER)
         y+=340
+    items = compact_blocks(items)
+    # Illustrative model photos are omitted from the concise panel.
+    model = None
     # The first OCR-matched photo goes in the header; never repeat it below.
     for b in list(items):
         if b['title']=='Fotografias públicas' and b['images']:
@@ -439,3 +442,39 @@ def render(identifier, fields, analysis, report, provider=None, history=None, ph
         y+=18
     if not items and name=='Consulta automóvel': y=lines(M,y,empty_message(provider),W-2*M,30,MUTED)+20
     finish(); return pages
+
+def compact_blocks(items):
+    """Keep actionable results and one short source-status note on the panel."""
+    compact = []
+    for block in items:
+        title = block['title']
+        if title in ('Estado da investigação', 'Fontes da investigação'):
+            continue
+        rows = block['rows']
+        if title == 'Ficha técnica':
+            rows = [(label, text) for label, text in rows
+                    if label != 'Versão possível'
+                    and (label != 'Potência (kW)' or not any(k == 'Potência' for k, _ in rows))]
+        elif title == 'Custos estimados' and any(label == '6 L/100 km' for label, _ in rows):
+            rows = [(label, text) for label, text in rows if label not in ('5 L/100 km', '8 L/100 km')]
+        elif title == 'Avaliação de compra':
+            rows = [(label, text) for label, text in rows if label != 'Cobertura']
+        if rows or block['images']:
+            compact.append(dict(block, rows=rows))
+    return compact
+
+
+def independent_pdf_blocks(analysis, history, photos):
+    # Protected provider data and any report derived from it are deliberately
+    # absent. Recall matches may have used the provider's make/model.
+    independent = {key: history[key] for key in (
+        'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts',
+    ) if key in history}
+    if history.get('recalls'):
+        independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')
+                                  if key in history['recalls']}
+    independent['purchase_review'] = evidence_report.assessment(analysis, independent, photos)
+    # Keep the recall status in coverage, without rendering model matches.
+    independent.pop('recalls', None)
+    return blocks({}, analysis, '', history=independent, photos=photos)

@@ -689,25 +689,20 @@ async def _report(msg, context, kind, identifier, key):
             caption = f"CarBot · {identifier}" + (f" · {i}/{len(pages)}" if len(pages)>1 else "")
             await msg.reply_photo(photo=picture, caption=caption, read_timeout=35, write_timeout=35)
         if _session_active(context) and _active(context) == selected:
-            extra = evidence_report.sections(review)
-            if history.get('document_specs'):
-                extra.append(('Ficha técnica documental', history['document_specs'], 'Campos associados pelo utilizador. Confirma no original.'))
-            if history.get('battery_rows'):
-                extra.append(('Bateria', history['battery_rows'], 'Confirma o relatório e o método de medição.'))
             protected = (provider or {}).get('status') == 'ok'
             if protected:
-                # Export only independent odometer/document evidence when provider data is in the panel.
-                independent = evidence_report.assessment(
-                    result, {'identity_conflict': history.get('identity_conflict')}, {}
-                )
-                extra = evidence_report.sections(independent)
+                pdf_blocks = clean_dashboard.independent_pdf_blocks(result, history, photos)
+                export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
+                export_photos = [picture for block in pdf_blocks for picture in block['images']]
+                export_pages = []
+            else:
+                pdf_blocks = clean_dashboard.blocks(fields, result, report, provider, history, photos)
+                export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
+                export_photos = []
+                export_pages = pages[:12]
             context.user_data['pdf_snapshot'] = {
                 'selected': selected, 'created': time.monotonic(),
-                'report': ('O PDF inclui apenas dados independentes da consulta de identificação PT.' if protected else report) + '\n\n' + '\n\n'.join(
-                    title + '\n' + '\n'.join(f'{label} · {value}' for label, value in rows) + '\n' + note
-                    for title, rows, note in extra if rows
-                ),
-                'pages': [] if protected else pages[:12],
+                'report': export_text, 'pages': export_pages, 'photos': export_photos,
             }
     except Exception as exc:
         logger.warning("Dossiê visual indisponível: %s", type(exc).__name__)
@@ -1179,7 +1174,8 @@ async def pdf_cmd(update, context):
         await _reply(update.message, 'Usa /relatorio para gerar um dossiê antes de exportar o PDF.')
         return
     try:
-        data = await asyncio.to_thread(pdf_report.render_pdf, selected[1], snapshot['report'], snapshot['pages'])
+        data = await asyncio.to_thread(pdf_report.render_pdf, selected[1], snapshot['report'], snapshot['pages'],
+                                       photos=snapshot.get('photos', ()))
     except (ValueError, OSError, ImportError):
         await _reply(update.message, 'Exportação PDF indisponível. Tenta novamente após gerar o relatório.')
         return
