@@ -28,7 +28,8 @@ class UpdateUbuntu(unittest.TestCase):
                         CARBOT_SYSTEMD_SCOPE='user', CARBOT_REFRESH_CATALOGUE='0',
                         GIT_AUTHOR_NAME='Fixture', GIT_AUTHOR_EMAIL='fixture@example.invalid',
                         GIT_COMMITTER_NAME='Fixture', GIT_COMMITTER_EMAIL='fixture@example.invalid')
-        self.run_git('init', '-b', 'main', str(self.remote))
+        self.run_git('init', str(self.remote))
+        self.run_git('-C', str(self.remote), 'symbolic-ref', 'HEAD', 'refs/heads/main')
         (self.remote / 'bot.py').write_text('VERSION = 1\n')
         (self.remote / 'requirements.txt').touch()
         (self.remote / '.gitignore').write_text('.env\n.venv/\n*.db\n')

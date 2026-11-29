@@ -43,6 +43,14 @@ class Research(unittest.TestCase):
         self.assertEqual(vin_international.extract(payload, VIN)[0]['price_eur'], 12000)
         self.assertEqual(vin_international.extract(payload, OTHER), [])
 
+    def test_german_chassis_label_is_not_a_second_vin(self):
+        url = 'https://www.mobile.de/auto/123456'
+        content = f'Fahrgestellnummer: {VIN}; Kilometerstand: 125.000 km; Preis: 12.500 EUR'
+        record, = vin_international.extract({'results': [{'url': url, 'content': content}]}, VIN)
+        self.assertEqual((record['km'], record['price_eur']), (125000, 12500))
+        self.assertEqual(vin_international.extract(
+            {'results': [{'url': url, 'content': f'{content}; {OTHER}'}]}, VIN), [])
+
     def test_french_publication_date_and_finance(self):
         url = 'https://www.leboncoin.fr/ad/voitures/123456'
         content = f'Numéro VIN: {VIN}; date de publication: 2025-06-08; Kilométrage: 68 000 km; Prix: 399 EUR par mois'

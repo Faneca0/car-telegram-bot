@@ -45,8 +45,14 @@ def extract(payload, vin):
         if not isinstance(content,str) or len(content)>100000: continue
         for block in re.split(r'\n\s*\n|\.{3}|…',content):
             if len(block)>1200: continue
-            if {m.upper() for m in LABEL.findall(block)}!={vin}: continue
-            if set(VIN_TOKEN.findall(block.upper()))!={vin}: continue
+            labels = list(LABEL.finditer(block))
+            if {match.group(1).upper() for match in labels} != {vin}:
+                continue
+            # The German label itself has 17 VIN-compatible letters.
+            tokens = {token.group().upper() for token in VIN_TOKEN.finditer(block.upper())
+                      if not any(label.start() <= token.start() < label.start(1) for label in labels)}
+            if tokens != {vin}:
+                continue
             # Do not infer a historical event from search title or generic marketing.
             if re.search(r'\b(?:example|sample|exemplo|beispiel|comparison|comparação|not the vehicle|not this vehicle|other vehicle|outro veículo|not actual|not available|unverified example|não corresponde|exemplo)\b',block,re.I): continue
             km=re.findall(r'(?<!\w)(?:odometer|mileage|quilometragem|kilometragem|kilometerstand|kilométrage|kilometraje|chilometraggio)\s*[:=]\s*(\d{1,3}(?:[ ,.\u00a0]\d{3}){1,2}|\d{1,7})\s*(km|mi|miles)\b',block,re.I)
