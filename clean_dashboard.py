@@ -8,7 +8,7 @@ import history_sources as hs
 import investigation_pt
 import purchase_intel
 import evidence_report
-from document_specs import FIELDS as DOCUMENT_FIELDS, BUDGET_FIELDS, IMPORT_FIELDS
+from document_specs import FIELDS as DOCUMENT_FIELDS, BUDGET_FIELDS, ELECTRIC_FIELDS, IMPORT_FIELDS
 
 BG='#0A1423'; CARD='#142439'; LINE='#29415A'; INK='#F4F8FC'; MUTED='#AABCD0'; TEAL='#5EE8D2'; AMBER='#F5C778'; RED='#FFA0A1'
 W=1080; M=48; MAX_H=7800
@@ -290,10 +290,14 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
     import_labels = {DOCUMENT_FIELDS[key][0] for key in IMPORT_FIELDS}
     registration = [row for row in document_rows if row[0] in import_labels]
     budget_labels = {DOCUMENT_FIELDS[key][0] for key in BUDGET_FIELDS}
-    other_document_rows = [row for row in document_rows if row[0] not in import_labels | budget_labels]
+    electric_labels = {DOCUMENT_FIELDS[key][0] for key in ELECTRIC_FIELDS}
+    electric_document_rows = [row for row in document_rows if row[0] in electric_labels]
+    other_document_rows = [row for row in document_rows if row[0] not in import_labels | budget_labels | electric_labels]
     add('Ficha técnica documental', other_document_rows, 'Campos associados pelo utilizador. Confirma no original.')
     add('Proveniência e matrícula', registration,
         'Dados de documentos associados. País de proveniência refere-se à origem declarada, não ao fabrico.')
+    add('Bateria e carregamento · dados documentais', electric_document_rows,
+        'Especificações dos documentos associados. O SoH exige uma medição própria.')
     add('Orçamento de importação', history.get('import_budget', []),
         'Estimativa a partir do preço pedido e dos montantes dos documentos associados. Confirma o ISV e o IVA aplicáveis com a AT.')
     add('Inspeções documentais', history.get('document_inspections', []),

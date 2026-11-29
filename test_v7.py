@@ -100,6 +100,32 @@ class Evidence(unittest.TestCase):
         self.assertIn('Datas incompatíveis', output)
         self.assertNotIn('2019-02-15', output)
 
+    def test_battery_specs_keep_units_and_are_separate_from_health(self):
+        text = (f'E: {VIN}\nCapacidade bruta da bateria: 77 kWh\nUsable battery capacity: 71.5 kWh\n'
+                'Potência máxima de carregamento AC: 11 kW\nMaximum DC charging power: 150 kW\n'
+                'Autonomia WLTP: 410 km\nConsumo elétrico homologado: 18,4 kWh/100 km')
+        data = document_specs.extract(text, 'VIN', VIN)
+        self.assertEqual((data['battery_gross'], data['battery_usable'], data['charge_ac'], data['charge_dc']),
+                         ('77 kWh', '71.5 kWh', '11 kW', '150 kW'))
+        self.assertEqual(document_specs.extract(text, 'VIN', OTHER), {})
+        self.assertNotIn('charge_ac', document_specs.extract(text.replace('11 kW', '11 kWh'), 'VIN', VIN))
+        history = {'document_specs': document_specs.display(
+            [{'event_type': 'Ficha documental: ' + key, 'details': value} for key, value in data.items()],
+        )}
+        text = pdf_report.blocks_text(clean_dashboard.independent_pdf_blocks({}, history, {}))
+        self.assertIn('Bateria e carregamento', text)
+        self.assertIn('Autonomia WLTP · 410 km', text)
+        self.assertIn('Carregamento DC · 150 kW', text)
+        self.assertNotIn('SoH documental', text)
+
+    def test_incompatible_usable_and_gross_battery_capacities(self):
+        rows = document_specs.display([
+            {'event_type': 'Ficha documental: battery_gross', 'details': '50 kWh'},
+            {'event_type': 'Ficha documental: battery_usable', 'details': '60 kWh'},
+        ])
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all('incompatíveis' in value for _, value in rows))
+
     def test_electric_cost_uses_explicit_tariff(self):
         result = investigation.ownership_cost(['eletrico 10000', '20', '0,25', '0', '200'])
         self.assertIn('Carregamento/ano: 500,00 €', result)

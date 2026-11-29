@@ -25,6 +25,10 @@ FIELDS = {
     'co2': ('CO₂ (ciclo não indicado)', r'V\.7'),
     'euro': ('Norma ambiental', r'V\.9|norma EURO'),
     'seats': ('Lotação', r'S\.1|lotação'),
+    'battery_gross': ('Capacidade bruta da bateria', r'capacidade bruta da bateria|gross battery capacity'),
+    'battery_usable': ('Capacidade utilizável da bateria', r'capacidade utilizável da bateria|usable battery capacity|net battery capacity'),
+    'charge_ac': ('Carregamento AC', r'potência máxima de carregamento AC|maximum AC charging power'),
+    'charge_dc': ('Carregamento DC', r'potência máxima de carregamento DC|maximum DC charging power'),
     'range_wltp': ('Autonomia WLTP', r'autonomia WLTP|WLTP range'),
     'consumption': ('Consumo elétrico homologado', r'consumo elétrico homologado|certified electric consumption'),
     'co2_wltp': ('CO₂ WLTP', r'CO[₂2] WLTP'),
@@ -38,6 +42,11 @@ NUMERIC = {'displacement': (1, 30000, 'cm³'), 'power': (1, 2000, 'kW'),
            'consumption': (1, 100, 'kWh/100 km')}
 
 
+BATTERY_METRICS = {
+    'battery_gross': (1500, 'kWh'), 'battery_usable': (1500, 'kWh'),
+    'charge_ac': (350, 'kW'), 'charge_dc': (1000, 'kW'),
+}
+ELECTRIC_FIELDS = frozenset((*BATTERY_METRICS, 'range_wltp', 'consumption'))
 BUDGET_FIELDS = ('transport_quote', 'registration_quote', 'isv_quote', 'other_tax_quote')
 IMPORT_FIELDS = frozenset(('portuguese_registration', 'previous_country'))
 COUNTRIES = {
@@ -57,7 +66,14 @@ COUNTRY_NAMES = {alias: country for country, aliases in COUNTRIES.items() for al
 
 
 def normalize(key, value):
-    if key in BUDGET_FIELDS:
+    if key in BATTERY_METRICS:
+        maximum, unit = BATTERY_METRICS[key]
+        match = re.fullmatch(r'([0-9]{1,4}(?:[.,][0-9]{1,2})?)\s*' + unit, value, re.I)
+        if match:
+            number = Decimal(match.group(1).replace(',', '.'))
+            if 0 < number <= maximum:
+                return f'{number.normalize():f} {unit}'
+    elif key in BUDGET_FIELDS:
         match = re.fullmatch(r'([0-9]{1,7}(?:[.,][0-9]{1,2})?)(?:\s*(?:€|EUR))?', value, re.I)
         if match:
             return f"{Decimal(match.group(1).replace(',', '.')):.2f} €"
@@ -119,6 +135,13 @@ def display(events):
                 fields[key].add(value)
     rows = [(FIELDS[key][0], next(iter(values)) if len(values) == 1 else 'Documentos associados divergem')
             for key, values in fields.items()]
+    battery_sets = [fields.get(key, set()) for key in ('battery_gross', 'battery_usable')]
+    if all(len(values) == 1 for values in battery_sets):
+        gross, usable = (Decimal(next(iter(values)).split()[0]) for values in battery_sets)
+        if usable > gross:
+            labels = {FIELDS[key][0] for key in ('battery_gross', 'battery_usable')}
+            rows = [(label, 'Capacidades incompatíveis · confirmar documentos') if label in labels else (label, value)
+                    for label, value in rows]
     first = fields.get('first_registration', set())
     portuguese = fields.get('portuguese_registration', set())
     if len(first) == len(portuguese) == 1 and next(iter(portuguese)) < next(iter(first)):
