@@ -46,7 +46,7 @@ Anúncios, lotes, resultados do OCR e descodificações de modelo têm níveis d
 | Lista V7 | Base atual | Trabalho pendente |
 | --- | --- | --- |
 | 1 · Investigação | Matrícula/VIN, pesquisa regional opcional, Ollama na ordenação, quotas e reutilização em sessão | Medir os créditos efetivos e duplicações em uso real. Alargar o cruzamento sem enviar VIN de origem protegida. |
-| 2 e 8 · Identificação e documentos | vPIC indicativa, OCR, campos explícitos de DUA/CoC e associação por identidade | Testar datas de matrícula e proveniência extraídas dos rótulos explícitos com documentos reais. Equipamento de fábrica e parsers próprios para TÜV, DEKRA, faturas e OBD. Validar os leitores HistoVec e Car-Pass com exemplares reais. |
+| 2 e 8 · Identificação e documentos | vPIC indicativa, OCR, campos explícitos de DUA/CoC e associação por identidade | Testar datas de matrícula e proveniência extraídas dos rótulos explícitos com documentos reais. Equipamento de fábrica e parsers próprios para faturas e OBD. Validar os leitores HistoVec, Car-Pass, TÜV e DEKRA com exemplares reais. |
 | 3 e 4 · Histórico e fotos | Cronologia, DVSA, leilões, anúncios, OCR e análise visual opcional | Medir cobertura em PT e importados. Verificar acesso e licenças para arquivos adicionais. Tratar os danos visuais como suspeitas. |
 | 5 · Campanhas e mecânica | Candidatas RappelConso/NHTSA e catálogo limitado de famílias de motores | Integrar apenas fontes com acesso confirmado. Ampliar o catálogo com documentação de fabricante, códigos de motor e intervalos de manutenção. |
 | 6 e 7 · Mercado, impostos e elétricos | Comparáveis nacionais, cenário IUC de 2026, custo de carregamento e SoH documental | Mercado europeu comparável, cálculo ISV com tabelas oficiais e casos de referência, custo de importação e especificações elétricas por variante. |
@@ -56,3 +56,5 @@ Anúncios, lotes, resultados do OCR e descodificações de modelo têm níveis d
 Históricos de seguradoras, encargos, proprietários e serviços oficiais com acesso restrito precisam de uma via autorizada. O projeto não tem cobertura gratuita confirmada para estes registos.
 
 Para associar HistoVec ou Car-Pass, seleciona o VIN no Telegram e envia o PDF. O leitor experimental exige um VIN explícito e um cabeçalho de quilometragem com datas e leituras em km na mesma linha. Confirma o resumo antes de guardar.
+
+Relatórios de inspeção TÜV e DEKRA também podem fornecer leituras candidatas quando a data da inspeção e o odómetro aparecem com rótulos explícitos na mesma página. O VIN tem de coincidir com o veículo selecionado.

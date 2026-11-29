@@ -252,7 +252,7 @@ def parse_pdf_detailed(file_path: str, *, enable_ocr: bool = True, force_ocr: bo
         if foreign is not None:
             events = foreign
             if not events:
-                issues.append("HistoVec ou Car-Pass detetado. Verifica o VIN e a tabela de quilometragem no original.")
+                issues.append("Relatório estrangeiro detetado. Verifica o VIN, a data e a leitura de quilometragem no original.")
         if not events:
             issues.append("Nenhuma leitura candidata extraída; verifica o documento manualmente.")
         return {"events": events, "full_text": "\n".join(texts), "warnings": issues,

@@ -46,6 +46,7 @@ import purchase_intel
 import clean_dashboard
 import evidence_report
 import document_specs
+from foreign_history import DOCUMENT_SOURCES
 import pdf_report
 from visual_report import render_dashboard, format_sections, section_map, summary_text
 import io
@@ -1129,9 +1130,9 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply(msg, f"{len(events)} leituras candidatas. Nenhum registo guardado: seleciona VIN ou matrícula e reenvia o PDF.")
         return
     kind, identifier, key = selected
-    foreign = any(e.get('source') in ('HistoVec', 'Car-Pass') for e in events)
+    foreign = any(e.get('source') in DOCUMENT_SOURCES for e in events)
     if kind != 'VIN' and foreign:
-        await _reply(msg, 'Seleciona o VIN do próprio veículo e reenvia o HistoVec ou Car-Pass.')
+        await _reply(msg, 'Seleciona o VIN do próprio veículo e reenvia o relatório estrangeiro.')
         return
     if any(not _identity_ok(e, kind, identifier) for e in events):
         await _reply(msg, "Identidade incompatível ou ambígua no PDF. Não foi associado ao veículo.")

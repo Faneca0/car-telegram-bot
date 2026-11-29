@@ -170,6 +170,26 @@ class ForeignHistory(unittest.TestCase):
         event, = readings([text], 'digest', ['ocr'])
         self.assertEqual((event['source'], event['method'], event['mileage']), ('Car-Pass', 'ocr', 123456))
 
+class GermanInspection(unittest.TestCase):
+    def test_both_inspectors_extract_explicit_inspection_reading(self):
+        from foreign_history import readings
+        for source in ('TÜV', 'DEKRA'):
+            with self.subTest(source=source):
+                text = (f'{source} Bericht\nUntersuchungsbericht\nFahrgestellnummer: {VIN}\n'
+                        'Prüfdatum: 08.06.2025\nKilometerstand: 123.456 km\nNächste HU: 08.06.2027')
+                event, = readings([text], 'digest', ['ocr'])
+                self.assertEqual((event['date'], event['mileage'], event['source']), ('2025-06-08', 123456, source))
+                self.assertFalse(event['verified'])
+
+    def test_mismatched_pdfs_do_not_pair_data_across_pages(self):
+        from foreign_history import readings
+        page = f'DEKRA\nHauptuntersuchung\nFahrgestellnummer: {VIN}'
+        self.assertEqual(readings([page + '\nPrüfdatum: 08.06.2025',
+                                   page + '\nKilometerstand: 123.456 km'], 'digest', ['ocr', 'ocr']), [])
+        self.assertEqual(readings([page + f'\nVIN: {OTHER}\nPrüfdatum: 08.06.2025'
+                                   '\nKilometerstand: 123.456 km'], 'digest', ['ocr']), [])
+
+
 class ReportPresentation(unittest.TestCase):
     def test_compact_keeps_real_values_and_hides_redundant_rows(self):
         items = [
