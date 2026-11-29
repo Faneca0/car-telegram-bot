@@ -418,8 +418,6 @@ def render(identifier, fields, analysis, report, provider=None, history=None, ph
         text(M+24,y+259,'A amarelo: zonas suspeitas · restantes zonas não avaliadas',22,AMBER)
         y+=340
     items = compact_blocks(items)
-    # Illustrative model photos are omitted from the concise panel.
-    model = None
     # The first OCR-matched photo goes in the header; never repeat it below.
     for b in list(items):
         if b['title']=='Fotografias públicas' and b['images']:
