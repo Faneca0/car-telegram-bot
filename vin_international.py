@@ -60,7 +60,7 @@ def extract(payload, vin):
             if kind=='Leilão' and len(set(lot))==1: record['lot']=lot[0]
             # Explicit publication/auction date only, not the search or model year.
             dates=set()
-            for raw in re.findall(r'(?<!\w)(?:publication date|listed on|auction date|sale date|publicado em|data do leilão)\s*[:=]\s*(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})(?!\d)',block,re.I):
+            for raw in re.findall(r'(?<!\w)(?:publication date|listed on|auction date|sale date|publicado em|data do leilão|date de publication|veröffentlichungsdatum|fecha de publicación|publicatiedatum)\s*[:=]\s*(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})(?!\d)',block,re.I):
                 try:
                     # International slash dates can be ambiguous; accept ISO only.
                     if '/' in raw: continue
@@ -68,7 +68,7 @@ def extract(payload, vin):
                     if date(1981,1,1)<=d<=date.today(): dates.add(d.isoformat())
                 except ValueError: pass
             if len(dates)==1: record['date']=next(iter(dates))
-            if kind=='Anúncio' and not re.search(r'\b(?:finance|monthly|mensal|financiamento|from|desde)\b',block,re.I):
+            if kind=='Anúncio' and not re.search(r'\b(?:finance|monthly|mensal|financiamento|from|desde|financement|mensualité|par mois|finanzierung|monatlich|financiación|mensual|per maand|financiering)\b',block,re.I):
                 prices={int(re.sub(r'\D','',n)) for n in re.findall(r'(?<!\w)(?:price|preço|preis|prix|precio|prezzo|prijs)\s*[:=]\s*(\d{1,3}(?:[ ,.\u00a0]\d{3}){1,2}|\d{1,7})\s*(?:€|EUR)(?!\w)',block,re.I)}
                 if len(prices)==1 and 100<=next(iter(prices))<=10_000_000: record['price_eur']=next(iter(prices))
             # Explicit, narrowly enumerated auction damage labels, never implied by the listing.

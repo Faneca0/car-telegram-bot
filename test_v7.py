@@ -43,6 +43,14 @@ class Research(unittest.TestCase):
         self.assertEqual(vin_international.extract(payload, VIN)[0]['price_eur'], 12000)
         self.assertEqual(vin_international.extract(payload, OTHER), [])
 
+    def test_french_publication_date_and_finance(self):
+        url = 'https://www.leboncoin.fr/ad/voitures/123456'
+        content = f'Numéro VIN: {VIN}; date de publication: 2025-06-08; Kilométrage: 68 000 km; Prix: 399 EUR par mois'
+        record, = vin_international.extract({'results': [{'url': url, 'content': content}]}, VIN)
+        self.assertEqual(record['date'], '2025-06-08')
+        self.assertEqual(record['km'], 68000)
+        self.assertNotIn('price_eur', record)
+
     def test_multilingual_explicit_record(self):
         payload = {'results': [{'url': 'https://www.autoscout24.fr/offres/example?tracking=123',
                                 'content': f'Numéro de châssis: {VIN}; Kilométrage: 68 000 km; Prix: 12 000 EUR'}]}
