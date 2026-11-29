@@ -127,6 +127,16 @@ class ReportPresentation(unittest.TestCase):
         self.assertEqual(compact[0]['rows'], [('Potência', '86 hp')])
         self.assertEqual([block['title'] for block in compact], ['Ficha técnica', 'Validação técnica'])
 
+    def test_disputed_displacement_is_not_presented_as_confirmed(self):
+        technical = {'title': 'Ficha técnica', 'rows': [('Cilindrada', '1600 cm³')], 'images': []}
+        warning = {'title': 'Validação técnica',
+                   'rows': [('Cilindrada', '1600 cm³ incompatível com 1200 cm³ nominais')],
+                   'images': []}
+        self.assertEqual(clean_dashboard.compact_blocks([technical])[0]['rows'], technical['rows'])
+        compact = clean_dashboard.compact_blocks([technical, warning])
+        self.assertEqual(compact[0]['rows'], [('Cilindrada', 'Por confirmar no DUA')])
+        self.assertEqual(compact[1]['rows'], warning['rows'])
+
     def test_pdf_keeps_independent_documents_and_omits_recall_matches(self):
         history = {'document_specs': [('Cilindrada', '1197 cm³')],
                    'battery_rows': [('2025-01-03', '86%')],

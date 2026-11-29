@@ -442,7 +442,13 @@ def render(identifier, fields, analysis, report, provider=None, history=None, ph
     finish(); return pages
 
 def compact_blocks(items):
-    """Keep actionable results and one short source-status note on the panel."""
+    """Keep actionable results and flag disputed values at their point of display."""
+    disputed_displacement = any(
+        label.casefold() == 'cilindrada'
+        for block in items
+        if block['title'] in ('Validação técnica', 'Divergências de identificação', 'Divergências nos dados')
+        for label, _ in block['rows']
+    )
     compact = []
     for block in items:
         title = block['title']
@@ -450,7 +456,8 @@ def compact_blocks(items):
             continue
         rows = block['rows']
         if title == 'Ficha técnica':
-            rows = [(label, text) for label, text in rows
+            rows = [(label, 'Por confirmar no DUA' if disputed_displacement and label == 'Cilindrada' else text)
+                    for label, text in rows
                     if label != 'Versão possível'
                     and (label != 'Potência (kW)' or not any(k == 'Potência' for k, _ in rows))]
         elif title == 'Custos estimados' and any(label == '6 L/100 km' for label, _ in rows):
