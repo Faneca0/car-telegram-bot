@@ -309,14 +309,29 @@ class ReportPresentation(unittest.TestCase):
             {'category': 'Leilão', 'date': '2025-01-11', 'price_eur': 5000},
         ]}}
         blocks = clean_dashboard.independent_pdf_blocks({}, history, {})
-        series = pdf_report.price_series(blocks)
+        series = pdf_report.chart_series(blocks, 'price')
         self.assertEqual([price for _, price in series[0][1]], [10000, 9500])
         pdf = pdf_report.render_pdf(VIN, pdf_report.blocks_text(blocks), prices=series)
         text = ''.join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)
         self.assertIn('Preços anunciados · pesquisa por VIN', text)
         self.assertIn('03/01/2025', text)
         history['vin_web']['records'].append({'category': 'Anúncio', 'date': '2025-01-10', 'price_eur': 14000})
-        self.assertEqual(pdf_report.price_series(clean_dashboard.independent_pdf_blocks({}, history, {})), [])
+        self.assertEqual(pdf_report.chart_series(clean_dashboard.independent_pdf_blocks({}, history, {}), 'price'), [])
+
+    def test_pdf_mileage_chart_keeps_dated_zero_and_suppresses_conflicts(self):
+        timeline = [{'date': '2025-01-03', 'mileage': 0, 'source': 'Documento'},
+                    {'date': '2025-02-04', 'mileage': 1600, 'source': 'Documento'}]
+        blocks = clean_dashboard.independent_pdf_blocks({'timeline': timeline}, {}, {})
+        series = pdf_report.chart_series(blocks, 'km')
+        self.assertEqual([value for _, value in series[0][1]], [0, 1600])
+        pdf = pdf_report.render_pdf(VIN, pdf_report.blocks_text(blocks), mileage=series)
+        text = ''.join(page.extract_text() for page in PdfReader(io.BytesIO(pdf)).pages)
+        self.assertIn('Evolução da quilometragem', text)
+        self.assertIn('04/02/2025', text)
+        timeline.append({'date': '2025-02-04', 'mileage': 1000, 'source': 'Outra fonte'})
+        blocks = clean_dashboard.independent_pdf_blocks({'timeline': timeline}, {}, {})
+        self.assertEqual(pdf_report.chart_series(blocks, 'km'), [])
+        self.assertIn('1 000 km', pdf_report.blocks_text(blocks))
 
     def test_pdf_keeps_independent_documents_and_omits_recall_matches(self):
         history = {'document_specs': [('Cilindrada', '1197 cm³')],
