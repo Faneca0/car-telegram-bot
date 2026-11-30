@@ -128,7 +128,7 @@ def _decode_vin(vin):
         return {"specs": {}, "note": "Descodificação incompleta ou não validada pela vPIC. Confirma os dados no DUA e com o fabricante."}
     specs = {}
     for target, source in (("make", "Make"), ("model", "Model"), ("engine_code", "EngineModel"),
-                           ("fuel", "FuelTypePrimary"), ("body_class", "BodyClass"),
+                           ("fuel", "FuelTypePrimary"), ("vehicle_type", "VehicleType"), ("body_class", "BodyClass"),
                            ("transmission", "TransmissionStyle"), ("manufacturer", "Manufacturer"),
                            ("plant_country", "PlantCountry"), ("drive_type", "DriveType"),
                            ("version", "Trim"), ("series", "Series"), ("electrification", "ElectrificationLevel"),

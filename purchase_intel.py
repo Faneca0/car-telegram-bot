@@ -25,7 +25,7 @@ def decode(vin):
     except (ConnectorError,ValueError,KeyError,TypeError): return {'status':'unavailable'}
 
 
-LABELS={'make':'Marca','model':'Modelo','year':'Ano-modelo','fuel':'Combustível','engine_code':'Código do motor','engine_size':'Cilindrada','power_kw':'Potência','power_hp':'Potência','transmission':'Caixa','drive_type':'Tração','doors':'Portas','body_class':'Carroçaria','version':'Versão','series':'Série','seats':'Lotação','plant_country':'País de fabrico','cylinders':'Cilindros','transmission_speeds':'Relações de caixa'}
+LABELS={'make':'Marca','model':'Modelo','year':'Ano-modelo','fuel':'Combustível','engine_code':'Código do motor','engine_size':'Cilindrada','power_kw':'Potência','power_hp':'Potência','transmission':'Caixa','drive_type':'Tração','doors':'Portas','vehicle_type':'Tipo de veículo','body_class':'Carroçaria','version':'Versão','series':'Série','seats':'Lotação','plant_country':'País de fabrico','cylinders':'Cilindros','transmission_speeds':'Relações de caixa'}
 LABELS.update({'wheelbase_mm': 'Distância entre eixos', 'gross_weight_class': 'Classe de peso bruto',
                'electrification': 'Eletrificação', 'battery_type': 'Tecnologia da bateria',
                'battery_kwh': 'Capacidade declarada pela vPIC', 'charger_kw': 'Potência de carregamento declarada pela vPIC'})

@@ -246,6 +246,10 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
                     if type(k)==int and k>=0: points.append((stamp,k))
                     if type(p)==int and p>0: prices.append((stamp,p))
             except (ValueError,TypeError): pass
+    add('Danos declarados em anúncios', [
+        (l['source'], join(date_label(l.get('date')), l['damage']))
+        for l in listings if l.get('damage')
+    ], 'Declaração pública associada por matrícula. A ocorrência e a causa ficam por confirmar.')
     if any(a[0]<b[0] and a[1]>b[1] for a in points for b in points): lr.append(row('Atenção','Descida entre quilometragens anunciadas; não prova adulteração.'))
     add('Anúncios e preços',lr,'Valores anunciados; não confirmam venda ou quilometragem real.',('km',sorted(set(points))) if len({d for d,k in points})>=2 and len(set(points))==len({d for d,k in points}) else None)
     if lr and len({d for d,p in prices})>=2 and len(set(prices))==len({d for d,p in prices}):

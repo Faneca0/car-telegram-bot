@@ -125,3 +125,9 @@ O PDF inclui uma medição da elaboração e envio do painel, o número de datas
 O painel de uma matrícula portuguesa tem botões para abrir as páginas do IMT, da ASF e dos documentos do veículo. As leituras e os sinistros associados aparecem automaticamente. Envia o DUA para associar a matrícula e o VIN pelo fluxo de confirmação existente. O relatório de inspeções do IMT é pedido pela matrícula no portal oficial. O bot lê tabelas explícitas de data e quilometragem, e aceita datas com o rótulo «Data do sinistro» ou «Data do acidente» em declarações de seguro e peritagens. Seleciona o VIN ou a matrícula que consta no PDF e confirma a associação no Telegram.
 
 A leitura é conservadora e depende do formato do PDF. A cronologia indica a proveniência documental e as datas extraídas. O bot não autentica o emissor nem reutiliza o VIN protegido do MyCarPlate. A ausência de datas extraídas deixa o histórico de sinistros por apurar.
+
+### Consulta por matrícula ou VIN
+
+A consulta do proprietário autenticado usa automaticamente os conectores públicos ativos. A pesquisa portuguesa inclui anúncios individuais de automóveis e motos. Características, leituras e danos explicitamente declarados são associados pela matrícula e apresentados com o âmbito da fonte. Um VIN publicado só segue para as fontes de histórico quando a associação consta de dois portais distintos ou coincide localmente com o VIN do fornecedor. A pesquisa externa recebe apenas o candidato público. Anúncios em vários portais podem ser cópias da mesma publicação.
+
+A recolha por matrícula requer a configuração existente do modo gratuito da Tavily. A identificação por VIN usa as fontes já disponíveis, incluindo o descodificador público NHTSA vPIC. Registos oficiais e privados dependem do acesso concedido pela entidade. Os PDFs fornecidos pelo utilizador continuam opcionais.

@@ -73,9 +73,9 @@ def search(variant, strategy='general'):
     p=plate_value(variant)
     queries={
         'general': (f'"{variant}"', []),
-        'listings': (f'"{variant}" automóvel venda', ['standvirtual.com','olx.pt','custojusto.pt']),
+        'listings': (f'"{variant}" venda carro moto', ['standvirtual.com','olx.pt','custojusto.pt']),
         'auctions': (f'"{variant}" leilão salvado veículo Portugal', []),
-        'specifications': (f'"{variant}" matrícula cor combustível caixa cilindrada', ['standvirtual.com','olx.pt','custojusto.pt']),
+        'specifications': (f'"{variant}" matrícula marca modelo cilindrada', ['standvirtual.com','olx.pt','custojusto.pt']),
     }
     query,domains=queries[strategy]
     if not enabled():
@@ -266,7 +266,8 @@ def collect(plate):
             reason=str(exc) if isinstance(exc,ImageFetchError) else type(exc).__name__
             errors[reason]=errors.get(reason,0)+1
     logging.getLogger(__name__).info('Tavily pedidos=%d estados=%s menções=%d candidatos=%d transferidos=%d OCR=%d fotos=%d erros=%s',len(statuses),statuses,mentions,len(items),downloaded,checked,len(photos),errors)
-    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listing_history.extract(payloads,p),'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':investigation_pt.public_vins(payloads,p),'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat(),'attempts':attempts}
+    vin_sources = investigation_pt.public_vin_sources(payloads, p)
+    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listing_history.extract(payloads,p),'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':sorted(vin_sources),'public_vin_sources':{vin:sorted(sources) for vin,sources in vin_sources.items()},'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat(),'attempts':attempts}
 
 
 def summary(result):

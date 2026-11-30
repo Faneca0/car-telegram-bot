@@ -7,13 +7,15 @@ from urllib.parse import urlsplit
 
 # Only known individual listing URL shapes; deliberately reject search/category pages.
 SITES = {
-    'standvirtual.com': ('Standvirtual', r'/carros/anuncio/[^/]+'),
+    'standvirtual.com': ('Standvirtual', r'/(?:carros|motos)/anuncio/[^/]+'),
     'olx.pt': ('OLX', r'/d/anuncio/[^/]+'),
     'custojusto.pt': ('CustoJusto', r'/(?:[^/]+/){1,5}[^/]+-\d{5,}'),
 }
 PLATES = re.compile(r'(?<![A-Z0-9])(?:[A-Z]{2}[- ]?[0-9]{2}[- ]?[A-Z]{2}|[0-9]{2}[- ]?[A-Z]{2}[- ]?[0-9]{2}|[0-9]{2}[- ]?[0-9]{2}[- ]?[A-Z]{2}|[A-Z]{2}[- ]?[0-9]{2}[- ]?[0-9]{2})(?![A-Z0-9])', re.ASCII)
 NUM = r'(?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d{1,7})'
 PRICE = re.compile(r'(?<![\w.,])(?:preço|preco|valor de venda)\s*[:=]?\s*(' + NUM + r')(?:[,.]00)?\s*(?:€|EUR)(?!\w)', re.I)
+DAMAGE = re.compile(r'(?im)^\s*(?:dano principal|danos declarados)\s*[:=]\s*'
+                    r'(frontal|traseir[oa]|lateral|estrutural|inunda[cç][aã]o|inc[eê]ndio|capotamento|granizo)\s*$')
 KM = re.compile(r'(?<!\w)(?:quilometragem|quilómetros|quilometros|kilometragem|odómetro|odometro)\s*[:=]?\s*(' + NUM + r')\s*km\b', re.I)
 ANY_PRICE = re.compile(r'(?<![\w.,])(' + NUM + r')(?:[,.]00)?\s*(?:€|EUR)(?!\w)', re.I)
 ANY_KM = re.compile(r'(?<![\w.,])(' + NUM + r')\s*km\b', re.I)
@@ -94,9 +96,14 @@ def extract(payloads, plate):
                 if km is not None and {integer(x) for x in ANY_KM.findall(block)} != {km}:
                     km = None
                 d = published(block)
-                if price is None and km is None:
+                damage = {value.casefold() for value in DAMAGE.findall(block)}
+                if re.search(r'\b(?:sem (?:danos|sinistros)|não (?:teve|tem|sofreu)|exemplo|comparação)\b', block, re.I):
+                    damage.clear()
+                if price is None and km is None and len(damage) != 1:
                     continue
                 item = {'source':src[0], 'price':price, 'km':km, 'date':d}
+                if len(damage) == 1:
+                    item['damage'] = damage.pop()
                 if src[1] in records and records[src[1]] != item:
                     records.pop(src[1]); conflicted.add(src[1]); break
                 records[src[1]] = item

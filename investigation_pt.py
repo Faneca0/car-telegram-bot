@@ -13,15 +13,18 @@ def norm(value):
 COLORS = {'preto':'Preto','black':'Preto','branco':'Branco','white':'Branco','cinzento':'Cinzento','cinza':'Cinzento','grey':'Cinzento','gray':'Cinzento','prateado':'Prateado','silver':'Prateado','vermelho':'Vermelho','red':'Vermelho','azul':'Azul','blue':'Azul','verde':'Verde','green':'Verde','castanho':'Castanho','brown':'Castanho','bege':'Bege','beige':'Bege','amarelo':'Amarelo','yellow':'Amarelo','laranja':'Laranja','orange':'Laranja','roxo':'Roxo','purple':'Roxo','dourado':'Dourado','gold':'Dourado','rosa':'Rosa','pink':'Rosa'}
 FUEL = {'gasolina':'Gasolina','petrol':'Gasolina','gasoline':'Gasolina','gasoleo':'Gasóleo','diesel':'Gasóleo','eletrico':'Elétrico','electric':'Elétrico','gpl':'GPL','lpg':'GPL'}
 GEAR = {'manual':'Manual','automatica':'Automática','automatico':'Automática','automatic':'Automática','manual gearbox':'Manual','automatic gearbox':'Automática'}
-LABELS = {'color':'Cor','fuel':'Combustível','transmission':'Caixa','doors':'Portas','engine_size':'Cilindrada','power_kw':'Potência (kW)','co2':'CO₂','vin':'VIN'}
+LABELS = {'make':'Marca','model':'Modelo','vehicle_type':'Tipo de veículo','color':'Cor','fuel':'Combustível','transmission':'Caixa','doors':'Portas','engine_size':'Cilindrada','power_kw':'Potência (kW)','co2':'CO₂','vin':'VIN'}
 UNITS = {'engine_size':' cm³','power_kw':' kW','co2':' g/km'}
 # Exact field labels and bounded values; never take a colour from a photograph.
 PATTERNS = {
+ 'make':r'^\s*marca\s*[:=]\s*([\w .-]{2,45})[ \t]*$',
+ 'model':r'^\s*modelo\s*[:=]\s*([\w .-]{1,55})[ \t]*$',
+ 'vehicle_type':r'^\s*(?:tipo de ve[ií]culo|categoria)\s*[:=]\s*(motociclo|moto|autom[oó]vel)[ \t]*$',
  'color':r'(?:cor(?: exterior)?|cor da carroçaria)\s*[:=]\s*([A-Za-zÀ-ÿ]+)',
  'fuel':r'combust[ií]vel\s*[:=]\s*([A-Za-zÀ-ÿ]+)',
  'transmission':r'(?:caixa(?: de velocidades)?|transmiss[aã]o)\s*[:=]\s*([A-Za-zÀ-ÿ]+)',
  'doors':r'(?:n[úu]mero de portas|portas)\s*[:=]\s*([2-6])(?!\d)',
- 'engine_size':r'cilindrada\s*[:=]\s*(\d{3,5})\s*(?:cm[³3]|cc)(?!\w)',
+ 'engine_size':r'cilindrada\s*[:=]\s*(\d{2,5})\s*(?:cm[³3]|cc)(?!\w)',
  'power_kw':r'pot[eê]ncia\s*[:=]\s*(\d{1,3})\s*kW\b',
  'co2':r'(?:emiss[õo]es(?: de)?\s*)?CO[₂2]\s*[:=]\s*(\d{1,3})\s*g\s*/\s*km\b',
  'vin':r'(?:VIN|n[úu]mero de chassis)\s*[:=]\s*([A-HJ-NPR-Z0-9]{17})(?![A-Z0-9])',
@@ -29,13 +32,18 @@ PATTERNS = {
 
 
 def canonical(key,v):
+    if key in ('make', 'model'):
+        value = ' '.join(str(v).split())
+        return value if re.fullmatch(r'[\w .-]{1,55}', value) and re.search(r'[A-Za-z]', value) else None
+    if key == 'vehicle_type':
+        return {'moto':'Motociclo','motociclo':'Motociclo','automovel':'Automóvel'}.get(norm(v))
     if key=='vin':
         v=str(v).upper(); return v if re.fullmatch(r'[A-HJ-NPR-Z0-9]{17}',v,re.ASCII) else None
     if key in ('color','fuel','transmission'):
         return {'color':COLORS,'fuel':FUEL,'transmission':GEAR}[key].get(norm(v))
     if key in ('doors','engine_size','power_kw','co2'):
         if isinstance(v,bool) or not re.fullmatch(r'\d{1,5}(?:\.0)?',str(v)): return None
-        n=int(float(v)); lo,hi={'doors':(2,6),'engine_size':(500,10000),'power_kw':(1,1500),'co2':(0,1000)}[key]
+        n=int(float(v)); lo,hi={'doors':(2,6),'engine_size':(49,10000),'power_kw':(1,1500),'co2':(0,1000)}[key]
         return n if lo<=n<=hi else None
     return None
 
@@ -58,7 +66,7 @@ def extract(payloads, plate):
                 # Reject prose about other vehicles, comparisons or ambiguous alternatives.
                 if re.search(r'\b(?:outro veículo|outros veículos|comparação|exemplo|outra matrícula|não corresponde)\b',block,re.I): continue
                 for key,pattern in PATTERNS.items():
-                    matches=list(re.finditer(r'(?<!\w)'+pattern,block,re.I))
+                    matches=list(re.finditer(r'(?<!\w)'+pattern,block,re.I | re.M))
                     for m in matches:
                         tail=block[m.end():m.end()+20]
                         before=block[max(0,m.start()-18):m.start()]
@@ -89,7 +97,7 @@ def compare(evidence, fields):
     return extra,conflicts
 
 
-def public_vins(payloads, plate):
+def public_vin_sources(payloads, plate):
     """Extract independent public VIN candidates only from an explicit plate/VIN
     pair in one individual classified listing. Do not forward search queries,
     OCR guesses, provider fields, or raw content. Disagreement is retained."""
@@ -99,10 +107,12 @@ def public_vins(payloads, plate):
     vin_label=re.compile(r'(?<!\w)(?:VIN|n[úu]mero de chassis)\s*[:=]\s*([A-HJ-NPR-Z0-9]{17})(?![A-Z0-9])',re.I)
     vin_token=re.compile(r'(?<![A-Z0-9])[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])',re.ASCII)
     excluded=re.compile(r'\b(?:não|nao|sem vin|outro veículo|outros veículos|comparação|exemplo|outra matrícula|sample|example|not|anterior|antig[ao])\b',re.I)
-    found=set()
+    found={}
     for payload in payloads:
         for item in payload.get('results',[])[:12]:
-            if not isinstance(item,dict) or not lh.site(item.get('url')): continue
+            source = lh.site(item.get('url')) if isinstance(item, dict) else None
+            if not source:
+                continue
             raw=item.get('raw_content'); content=raw if isinstance(raw,str) and 0<len(raw)<=100000 else item.get('content')
             if not isinstance(content,str) or len(content)>100000: continue
             for block in re.split(r'\n\s*\n|\.{3}|…',content.replace('–','-').replace('—','-')):
@@ -110,12 +120,17 @@ def public_vins(payloads, plate):
                 matches={v.upper() for v in vin_label.findall(block)}
                 tokens=set(vin_token.findall(block.upper()))
                 if matches and tokens==matches:
-                    found.update(matches)
-    return sorted(found)
+                    for candidate in matches:
+                        found.setdefault(candidate, set()).add(source[0])
+    return found
+
+
+def public_vins(payloads, plate):
+    return sorted(public_vin_sources(payloads, plate))
 
 
 def resolve_public_vin(photos, provider, independent=None):
-    """A public VIN must be unique and agree with the plate lookup locally.
+    """Accept a unique public candidate backed by two portals or a local match.
     Return the independent public value, never the provider value. No persistence."""
     if not isinstance(photos,dict) or photos.get('status') not in ('ok','partial'): return None,False
     candidates=photos.get('public_vins')
@@ -124,5 +139,9 @@ def resolve_public_vin(photos, provider, independent=None):
     remote=canonical('vin',((provider or {}).get('fields') or {}).get('vin')) if (provider or {}).get('status')=='ok' else None
     expected=canonical('vin',independent)
     if len(values)>1 or any(v and values and v not in values for v in (remote,expected)): return None,True
-    if remote and len(values)==1: return next(iter(values)),False
+    if len(values) == 1:
+        candidate = next(iter(values))
+        sources = (photos.get('public_vin_sources') or {}).get(candidate, ())
+        if remote or len(set(sources)) >= 2:
+            return candidate, False
     return None,False
