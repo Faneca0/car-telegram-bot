@@ -113,3 +113,28 @@ class V9ExpandedReportsTests(TestCase):
         self.assertEqual(evidence_report.assessment({}, {'identity_conflict': True}, photos)['motorcycle_checks'], [])
         photos['technical_evidence']['vehicle_type'].append('Automóvel')
         self.assertEqual(evidence_report.assessment({}, {}, photos)['motorcycle_checks'], [])
+
+    def test_damage_checklist_distinguishes_claims_from_visual_hints(self):
+        import evidence_report
+        history = {
+            'auction': {'status': 'ok', 'lots': [{'damage': 'Flood', 'loss': 'Total Loss'}]},
+            'vin_web': {'status': 'ok', 'records': [{'damage': 'Inundação'}]},
+            'visual': {'status': 'ok', 'rows': [('Chassis', 'Dano estrutural')]},
+        }
+        checks = dict(evidence_report.assessment({}, history, {})['damage_checks'])
+        self.assertIn('Arquivo de leilões, Pesquisa pública por VIN', checks['Inundação · declaração'])
+        self.assertIn('Pedir a declaração', checks['Perda total · declaração'])
+        self.assertNotIn('Danos estruturais · declaração', checks)
+        history['identity_conflict'] = True
+        self.assertEqual(evidence_report.assessment({}, history, {})['damage_checks'], [])
+
+    def test_quality_requires_independent_official_association(self):
+        import evidence_report
+        history = {'mot': {'status': 'ok', 'tests': [{'date': '2024-01-01'}], 'vin_echo': False}}
+        self.assertEqual(evidence_report.evidence_levels({}, history, {}), [])
+        history['mot']['vin_echo'] = True
+        photos = {'status': 'partial', 'listings': [{'km': 100000}]}
+        review = evidence_report.assessment({}, history, photos)
+        self.assertEqual([label for label, _ in review['evidence_levels']],
+                         ['Fonte oficial · DVSA', 'Declaração comercial'])
+        self.assertIn('Qualidade das evidências', [title for title, _, _ in evidence_report.sections(review)])

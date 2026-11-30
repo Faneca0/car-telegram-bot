@@ -80,6 +80,75 @@ def mechanical_mileage(analysis, profile):
     return km if type(km) is int and 0 <= km <= 1_000_000 else None
 
 
+DAMAGE_CHECKS = {
+    'frontal': ('Dano frontal', 'Verificar fixações da frente, alinhamento, faróis e arrefecimento.'),
+    'traseiro': ('Dano traseiro', 'Verificar fecho da bagageira, folgas dos painéis, luzes e piso da bagageira.'),
+    'lateral': ('Dano lateral', 'Verificar fechos, folgas, vedantes e soleiras no lado indicado.'),
+    'mecanico': ('Dano mecânico', 'Pedir o diagnóstico e o comprovativo da reparação. Confirma o componente afetado.'),
+    'vandalismo': ('Vandalismo', 'Comparar a descrição com as fotografias e pedir comprovativos da reparação.'),
+    'inundação': ('Inundação', 'Pedir o relatório e verificar vestígios de água, corrosão e falhas elétricas em oficina.'),
+    'incêndio': ('Incêndio', 'Pedir a peritagem e verificar a cablagem e componentes expostos ao calor.'),
+    'granizo': ('Granizo', 'Conferir teto, capô e painéis à luz natural e pedir o comprovativo da reparação.'),
+    'capotamento': ('Capotamento', 'Pedir a peritagem e verificar alinhamento, pontos de fixação e sistemas de retenção.'),
+    'perda total': ('Perda total', 'Pedir a declaração de perda total, o estado atual do registo e a documentação da reparação.'),
+    'estrutural': ('Danos estruturais', 'Pedir medições de geometria e documentação da reparação numa inspeção independente.'),
+}
+DAMAGE_ALIASES = {
+    'front end': 'frontal', 'rear end': 'traseiro', 'traseira': 'traseiro', 'side': 'lateral',
+    'mechanical': 'mecanico', 'vandalism': 'vandalismo',
+    'flood': 'inundação', 'water flood': 'inundação', 'inundacao': 'inundação',
+    'burn': 'incêndio', 'fire': 'incêndio', 'incendio': 'incêndio', 'hail': 'granizo',
+    'rollover': 'capotamento', 'total loss': 'perda total', 'perda total': 'perda total',
+    'structural damage': 'estrutural', 'dano estrutural': 'estrutural', 'danos estruturais': 'estrutural',
+}
+
+
+def damage_checks(history, photos):
+    from eu_market import normalized
+
+    findings = defaultdict(set)
+
+    def add(source, values):
+        for value in values:
+            label = normalized(value)
+            category = DAMAGE_ALIASES.get(label, label)
+            if category in DAMAGE_CHECKS:
+                findings[category].add(source)
+
+    auction = history.get('auction') or {}
+    if auction.get('status') == 'ok':
+        for lot in auction.get('lots', ()):
+            add('Arquivo de leilões', (lot.get('damage'), lot.get('secondary'), lot.get('loss')))
+    web = history.get('vin_web') or {}
+    if web.get('status') in ('ok', 'partial'):
+        for record in web.get('records', ()):
+            add('Pesquisa pública por VIN', (record.get('damage'),))
+    if photos.get('status') in ('ok', 'partial'):
+        for listing in photos.get('listings', ()):
+            add('Anúncios por matrícula', (listing.get('damage'),))
+    return [(DAMAGE_CHECKS[key][0] + ' · declaração',
+             ', '.join(sorted(sources)) + '. ' + DAMAGE_CHECKS[key][1])
+            for key, sources in sorted(findings.items())]
+
+
+def evidence_levels(analysis, history, photos):
+    rows = []
+    mot = history.get('mot') or {}
+    if (mot.get('status') == 'ok' and mot.get('tests')
+            and (mot.get('vin_echo') is True or mot.get('lookup_kind') == 'registration')):
+        rows.append(('Fonte oficial · DVSA', 'Inspeções associadas pelo VIN devolvido ou por consulta direta da matrícula britânica.'))
+    observations = analysis.get('odometer_evidence', analysis.get('timeline', ()))
+    if any(item.get('identity_matched') is True and item.get('method') in ('pdf_text', 'ocr')
+           for item in observations) or history.get('document_specs') or history.get('pt_claims'):
+        rows.append(('Documento associado', 'Dados extraídos de documentos associados. A autenticidade depende do original.'))
+    if photos.get('status') in ('ok', 'partial'):
+        if photos.get('listings'):
+            rows.append(('Declaração comercial', 'Preços, quilometragens e danos descritos nos anúncios disponíveis.'))
+        if photos.get('photos'):
+            rows.append(('Fotografia com coincidência por OCR', 'A matrícula lida coincide. A identificação da imagem requer confirmação.'))
+    return rows
+
+
 def assessment(analysis, history, photos, provider=None, report=""):
     timeline = chronology(analysis, history, photos)
     rows = []
@@ -168,9 +237,11 @@ def assessment(analysis, history, photos, provider=None, report=""):
     if decoded_type:
         types.add(normalized(decoded_type))
     motorcycle = bool(types) and types <= {'moto', 'motociclo', 'motorcycle'}
+    identity_conflict = history.get('identity_conflict') or any(
+        alert.get('code') == 'IDENTITY_CONFLICT' for alert in analysis.get('alerts', ())
+    )
     motorcycle_checks = []
-    if motorcycle and not history.get('identity_conflict') and not any(
-            alert.get('code') == 'IDENTITY_CONFLICT' for alert in analysis.get('alerts', ())):
+    if motorcycle and not identity_conflict:
         motorcycle_checks = [
             ('Transmissão', 'Confirmar tensão e desgaste da corrente, pinhão e cremalheira, ou o estado da correia ou cardã.'),
             ('Pneus, suspensão e travões', 'Conferir data e desgaste dos pneus, fugas na forquilha, folgas e desgaste dos discos. Verificar o ABS quando equipado.'),
@@ -180,6 +251,8 @@ def assessment(analysis, history, photos, provider=None, report=""):
     return {
         'timeline': rows, 'risks': risks, 'strengths': strengths, 'sources': scope,
         'motorcycle_checks': motorcycle_checks,
+        'damage_checks': [] if identity_conflict else damage_checks(history, photos),
+        'evidence_levels': [] if identity_conflict else evidence_levels(analysis, history, photos),
         'recommendation': recommendation, 'price': price,
         'coverage': f'{len(timeline)} registos datados consolidados · '
                     f'{sum(bool(result) and result.get("status") in ("ok", "partial", "not_found") for _, result in source_results)}'
@@ -198,7 +271,10 @@ def sections(review):
     return [
         ('Cronologia consolidada', review['timeline'], ''),
         ('Avaliação de compra', purchase, review['limitations']),
+        ('Verificações dirigidas · danos declarados', review.get('damage_checks', []),
+         'As declarações pedem confirmação documental e inspeção. Podem referir o mesmo acontecimento.'),
         ('Avaliação de compra · motociclo', review.get('motorcycle_checks', []), 'Verificações gerais a confirmar no veículo.'),
+        ('Qualidade das evidências', review.get('evidence_levels', []), 'O alcance de cada fonte depende dos registos devolvidos.'),
         ('Fontes da investigação', review['sources'], 'Relatório de ' + date.today().isoformat()),
     ]
 
