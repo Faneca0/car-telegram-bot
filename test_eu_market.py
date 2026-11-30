@@ -55,10 +55,16 @@ class MarketCatalogue(unittest.TestCase):
         result = self.report()
         self.assertEqual(result['status'], 'ok')
         self.assertEqual(result['rows'], [
-            ('Alemanha', 'Mín. 10 000 € · Mediana 12 000 € · Máx. 14 000 € · 5 anúncios distintos na fonte'),
+            ('Alemanha', 'Mín. 10 000 € · Q1 11 000 € · Mediana 12 000 € · Q3 13 000 € · Máx. 14 000 € · 5 anúncios distintos na fonte'),
         ])
         self.assertIn('CC-BY-4.0', result['note'])
         self.assertIn('02/11/2026', result['note'])
+
+    def test_asking_price_uses_portuguese_sample_only(self):
+        self.write([self.listing(i, country='PT') for i in range(5)])
+        result = eu_market.compare(QUERY, path=self.path, today=TODAY, asking_price='15000')
+        self.assertIn('acima do quartil superior', dict(result['rows'])['Preço pedido · Portugal'])
+        self.assertIn('25,0%', dict(result['rows'])['Preço pedido · Portugal'])
 
     def test_duplicates_conflicts_and_latest_do_not_inflate_sample(self):
         listings = [self.listing(i) for i in range(5)]

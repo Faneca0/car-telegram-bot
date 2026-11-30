@@ -786,7 +786,9 @@ async def _report(msg, context, kind, identifier, key):
     history['purchase_review'] = evidence_report.assessment(result, history, photos, provider, report)
     if kind != 'UK' and os.getenv('CARBOT_MARKET_CATALOGUE') and not history.get('identity_conflict'):
         market_vehicle, market_basis = evidence_report.market_input(vehicle or {}, result, history, profile_key=PROFILE)
-        european_market = await asyncio.to_thread(eu_market.compare, market_vehicle)
+        european_market = await asyncio.to_thread(
+            eu_market.compare, market_vehicle, asking_price=declared_profile.get('price')
+        )
         if european_market.get('status') == 'ok':
             european_market['note'] = ' · '.join(filter(None, (market_basis, european_market.get('note'))))
         history['european_market'] = european_market

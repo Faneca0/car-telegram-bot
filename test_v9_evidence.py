@@ -84,3 +84,32 @@ class V9InstallerTests(TestCase):
                           run('bash', str(installer), bundle, str(repo), 'carbot.service'))
             self.assertEqual(run('git', 'rev-parse', 'HEAD'), old)
             self.assertEqual(run('git', 'status', '--porcelain'), '')
+
+
+class V9ExpandedReportsTests(TestCase):
+    def test_next_service_uses_documented_baseline(self):
+        from buyer_checks import maintenance_forecast
+        plan = {'months': 12, 'km': 20000}
+        today = date(2026, 11, 30)
+        service = (date(2026, 4, 30), 65000)
+        forecast = maintenance_forecast(plan, service, 77000, today)
+        self.assertIn('30/04/2027', forecast)
+        self.assertIn('limiar 85 000 km', forecast)
+        self.assertEqual(maintenance_forecast(plan, service, 64000, today), '')
+
+    def test_mileage_unit_hint_never_replaces_disputed_values(self):
+        analysis = {'odometer_evidence': [reading('2023-01-01', 90000),
+                                          reading('2024-01-01', 100000),
+                                          reading('2024-01-01', 160934)]}
+        amounts = dict(odometer_evidence.usage(analysis, {}))
+        self.assertIn('Possível divergência de unidade', amounts)
+        self.assertIn('365 dias', amounts['Maior intervalo sem leitura documental intermédia'])
+        self.assertNotIn('Média anualizada no intervalo', amounts)
+
+    def test_motorcycle_checklist_requires_coherent_type(self):
+        import evidence_report
+        photos = {'status': 'ok', 'technical_evidence': {'vehicle_type': ['Motociclo']}}
+        self.assertEqual(len(evidence_report.assessment({}, {}, photos)['motorcycle_checks']), 4)
+        self.assertEqual(evidence_report.assessment({}, {'identity_conflict': True}, photos)['motorcycle_checks'], [])
+        photos['technical_evidence']['vehicle_type'].append('Automóvel')
+        self.assertEqual(evidence_report.assessment({}, {}, photos)['motorcycle_checks'], [])

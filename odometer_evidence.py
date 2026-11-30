@@ -188,6 +188,21 @@ def usage(analysis, history, *, today=None):
     peak_date, peak = max(points, key=lambda point: (point[1], point[0]))
     rows = [('Maior leitura documental sem divergência na data',
              _detail(peak_date, peak, documents[peak_date][peak]))]
+    for stamp, readings in sorted(documents.items(), reverse=True):
+        if len(readings) != 2:
+            continue
+        low, high = sorted(readings)
+        if low >= 1000 and abs(high - low * 1.609344) <= high * 0.005:
+            rows.append(('Possível divergência de unidade',
+                         f'{stamp:%d/%m/%Y} · a relação aproxima-se da conversão milhas/km. Confirma as unidades nos originais.'))
+            break
+    stamps = sorted(documents)
+    if len(stamps) > 1:
+        gap_start, gap_end = max(zip(stamps, stamps[1:]), key=lambda pair: pair[1] - pair[0])
+        gap_days = (gap_end - gap_start).days
+        if gap_days >= 365:
+            rows.append(('Maior intervalo sem leitura documental intermédia',
+                         f'{gap_start:%d/%m/%Y} a {gap_end:%d/%m/%Y} · {gap_days} dias'))
     if len(points) < 2:
         return rows
     start, first = points[-2]

@@ -20,6 +20,32 @@ OPERATIONS = {
 }
 
 
+def add_months(stamp, months):
+    year, month = divmod(stamp.year * 12 + stamp.month - 1 + months, 12)
+    return date(year, month + 1, min(stamp.day, monthrange(year, month + 1)[1]))
+
+
+def maintenance_forecast(plan, service, mileage, today):
+    """Report the next service threshold, using only an unambiguous intervention."""
+    stamp, serviced_km = service
+    if stamp > today or (mileage is not None and mileage < serviced_km):
+        return ''
+    due = add_months(stamp, plan['months']) if plan['months'] else None
+    due_km = serviced_km + plan['km'] if plan['km'] and mileage is not None else None
+    if (due is not None and due <= today) or (due_km is not None and due_km <= mileage):
+        return ''
+    windows = []
+    if due is not None:
+        window = next((months for months in (12, 24, 60) if today < due <= add_months(today, months)), None)
+        if window:
+            windows.append(f'até {window} meses ({due:%d/%m/%Y})')
+    if due_km is not None:
+        window = next((km for km in (10_000, 25_000, 50_000) if 0 < due_km - mileage <= km), None)
+        if window:
+            windows.append(f'nos próximos {window:,} km (limiar {due_km:,} km)'.replace(',', ' '))
+    return ' ou '.join(windows)
+
+
 def maintenance_status(plan, latest, first, mileage, today):
     had_service = latest is not None
     since, last_km = latest if had_service else (first, None)
@@ -28,11 +54,7 @@ def maintenance_status(plan, latest, first, mileage, today):
                         else (plan['months'], plan['km']))
     elapsed = []
     if months and since:
-        month = since.month - 1 + months
-        year = since.year + month // 12
-        month = month % 12 + 1
-        due = date(year, month, min(since.day, monthrange(year, month)[1]))
-        elapsed.append(today >= due)
+        elapsed.append(today >= add_months(since, months))
     if distance and mileage is not None and (not had_service or last_km is not None):
         if had_service and mileage < last_km:
             return 'Odómetro inferior ao da intervenção · esclarecer a divergência.'

@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
-from statistics import median
+from statistics import median, quantiles
 
 COUNTRIES = {
     'PT': 'Portugal', 'FR': 'França', 'DE': 'Alemanha', 'BE': 'Bélgica',
@@ -165,7 +165,7 @@ def _euros(value):
     return f'{value:,.{places}f}'.replace(',', ' ').replace('.', ',') + ' €'
 
 
-def compare(vehicle, *, path=None, today=None):
+def compare(vehicle, *, path=None, today=None, asking_price=None):
     """Return display-ready rows without storing identifiers or making requests."""
     path = path if path is not None else os.getenv('CARBOT_MARKET_CATALOGUE')
     if not path:
@@ -194,8 +194,20 @@ def compare(vehicle, *, path=None, today=None):
     for code, country in COUNTRIES.items():
         values = by_country.get(code, [])
         if len(values) >= MIN_COMPARABLES:
-            rows.append((country, f'Mín. {_euros(min(values))} · Mediana {_euros(median(values))} · '
+            q1, middle, q3 = quantiles(values, n=4, method='inclusive')
+            rows.append((country, f'Mín. {_euros(min(values))} · Q1 {_euros(q1)} · Mediana {_euros(middle)} · Q3 {_euros(q3)} · '
                                   f'Máx. {_euros(max(values))} · {len(values)} anúncios distintos na fonte'))
+    pt_prices = by_country.get('PT', [])
+    asking_price = integer(asking_price, 1, 10_000_000)
+    if len(pt_prices) >= MIN_COMPARABLES and asking_price is not None:
+        q1, middle, q3 = quantiles(pt_prices, n=4, method='inclusive')
+        position = 'abaixo do quartil inferior' if asking_price < q1 else (
+            'acima do quartil superior' if asking_price > q3 else 'dentro dos 50% centrais da amostra'
+        )
+        difference = asking_price - middle
+        relative = f'{difference / middle:+.1%}'.replace('.', ',') if difference else '0,0%'
+        rows.append(('Preço pedido · Portugal',
+                     f'{_euros(asking_price)} · {position} · {relative} face à mediana'))
     note = (f'{source} · {license_id} · Catálogo de {published.strftime("%d/%m/%Y")}. '
             f'Preços pedidos dos últimos {MAX_AGE_DAYS} dias, com pelo menos {MIN_COMPARABLES} anúncios por país. '
             'Ano ±1, janela de quilometragem de 15 a 50 mil km e combustível igual. '

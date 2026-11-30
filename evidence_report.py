@@ -160,8 +160,26 @@ def assessment(analysis, history, photos, provider=None, report=""):
         'Esclarece as divergências antes de negociar.' if risks else
         'A decisão depende da inspeção independente e da documentação do vendedor.'
     )
+    from eu_market import normalized
+    decoded = history.get('vpic') or {}
+    advertised = (photos.get('technical_evidence') or {}).get('vehicle_type', ()) if photos.get('status') in ('ok', 'partial') else ()
+    types = {normalized(value) for value in advertised if value}
+    decoded_type = (decoded.get('specs') or {}).get('vehicle_type') if decoded.get('status') == 'ok' else None
+    if decoded_type:
+        types.add(normalized(decoded_type))
+    motorcycle = bool(types) and types <= {'moto', 'motociclo', 'motorcycle'}
+    motorcycle_checks = []
+    if motorcycle and not history.get('identity_conflict') and not any(
+            alert.get('code') == 'IDENTITY_CONFLICT' for alert in analysis.get('alerts', ())):
+        motorcycle_checks = [
+            ('Transmissão', 'Confirmar tensão e desgaste da corrente, pinhão e cremalheira, ou o estado da correia ou cardã.'),
+            ('Pneus, suspensão e travões', 'Conferir data e desgaste dos pneus, fugas na forquilha, folgas e desgaste dos discos. Verificar o ABS quando equipado.'),
+            ('Quadro e direção', 'Pedir uma inspeção ao alinhamento e às folgas da direção. Observar marcas nos batentes, manetes, peseiras e tampas.'),
+            ('Test-drive', 'Se autorizado, avaliar vibrações, engrenamento e travagem em condições seguras.'),
+        ]
     return {
         'timeline': rows, 'risks': risks, 'strengths': strengths, 'sources': scope,
+        'motorcycle_checks': motorcycle_checks,
         'recommendation': recommendation, 'price': price,
         'coverage': f'{len(timeline)} registos datados consolidados · '
                     f'{sum(bool(result) and result.get("status") in ("ok", "partial", "not_found") for _, result in source_results)}'
@@ -180,6 +198,7 @@ def sections(review):
     return [
         ('Cronologia consolidada', review['timeline'], ''),
         ('Avaliação de compra', purchase, review['limitations']),
+        ('Avaliação de compra · motociclo', review.get('motorcycle_checks', []), 'Verificações gerais a confirmar no veículo.'),
         ('Fontes da investigação', review['sources'], 'Relatório de ' + date.today().isoformat()),
     ]
 

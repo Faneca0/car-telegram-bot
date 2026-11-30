@@ -378,17 +378,21 @@ def plan_text(plan, services, first, km, today):
     history = services.get(code, ())
     newest = max((stamp for stamp, _ in history), default=None)
     last = set((stamp, mileage) for stamp, mileage in history if stamp == newest)
+    forecast = ''
     if len(last) == 1:
         previous = next(iter(last))
         if first and previous[0] < first:
             status = 'Intervenção anterior à matrícula indicada · confirmar a data.'
         else:
             status = buyer_checks.maintenance_status(plan, previous, first, km, today)
+            forecast = buyer_checks.maintenance_forecast(plan, previous, km, today)
+            if forecast:
+                forecast = 'Próximo limiar estimado ' + forecast
     elif len(last) > 1:
         status = 'Intervenções divergentes na última data.'
     else:
         status = buyer_checks.maintenance_status(plan, None, first, km, today)
-    return ' · '.join(filter(None, (f"{plan['operation']} {interval}", status, plan['check_text'],
+    return ' · '.join(filter(None, (f"{plan['operation']} {interval}", status, forecast, plan['check_text'],
                                   plan['conditions'], f"{plan['name']} · {plan['reference_date']}")))
 
 
