@@ -18,11 +18,19 @@ def operation(value):
     return key if key in buyer_checks.OPERATIONS else None
 
 
+def model_name(make, value):
+    name = normalized(value)
+    if make == 'kia' and name in ('e niro', 'niro ev'):
+        return 'niro'
+    return name
+
+
 def technical_data(rows, local):
     evidence = dict(rows)
     doc = {key: evidence[label] for key, (label, _) in document_specs.FIELDS.items() if label in evidence}
     keys = ('make', 'model', 'engine_code', 'generation', 'displacement', 'power', 'fuel',
-            'gearbox_code', 'gearbox', 'production_date', 'first_registration', 'variant_version', 'commercial_version')
+            'gearbox_code', 'gearbox', 'production_date', 'first_registration', 'variant_version',
+            'commercial_version', 'model_year')
     conflicts = [document_specs.FIELDS[key][0] for key in keys
                  if doc.get(key) == 'Documentos associados divergem']
     first = stamp(doc.get('first_registration'))
@@ -33,9 +41,13 @@ def technical_data(rows, local):
     base_cc = catalog.number(local.get('engine_size'))
     doc_kw = catalog.number(str(doc.get('power', '')).split(' ')[0])
     base_kw = catalog.number(local.get('power_kw'))
+    doc_make, base_make = catalog.brand(doc.get('make')), catalog.brand(local.get('make'))
+    make = doc_make or base_make
+    doc_year, base_year = catalog.number(doc.get('model_year')), catalog.number(local.get('model_year') or local.get('year'))
     comparisons = {
-        'make': (catalog.brand(doc.get('make')), catalog.brand(local.get('make'))),
-        'model': (normalized(doc.get('model')), normalized(local.get('model'))),
+        'make': (doc_make, base_make),
+        'model': (model_name(make, doc.get('model')), model_name(make, local.get('model'))),
+        'model_year': (doc_year, base_year),
         'fuel': (doc_fuel, base_fuel),
         'displacement': (doc_cc, base_cc),
         'power': (doc_kw, base_kw),
@@ -51,7 +63,6 @@ def technical_data(rows, local):
     gearbox = normalized(doc.get('gearbox') or local.get('transmission'))
     gearbox = {'manual': 'manual', 'automatic': 'automatic', 'automatica': 'automatic',
                'automatico': 'automatic', 'cvt': 'automatic', 'dsg': 'automatic'}.get(gearbox)
-    make = catalog.brand(doc.get('make') or local.get('make'))
     model = normalized(doc.get('model') or local.get('model'))
     if make == 'bmw':
         model = re.sub(r'^([3456]) series$', r'serie \1', model)
@@ -60,7 +71,7 @@ def technical_data(rows, local):
                 kw=doc_kw if doc_kw is not None else base_kw,
                 fuel=fuel, gearbox=gearbox, first=first, production=production,
                 year=production.year if production else None,
-                model_year=catalog.number(local.get('year')),
+                model_year=doc_year or base_year,
                 engine_code=normalized(doc.get('engine_code') or local.get('engine_code')),
                 documentary_engine=normalized(doc.get('engine_code')),
                 gearbox_code=normalized(doc.get('gearbox_code')), generation=normalized(doc.get('generation')),
@@ -233,7 +244,14 @@ def build(document_rows, local, stored, *, mileage=None, measured=False, identit
                     elif applicable(fact, data, family_candidates | families):
                         if kind == 'maintenance' and applies_plan(fact, direct, data):
                             link(fact)
-                            plans.append((fact['component'], plan_text(fact, services, data['first'], mileage, today)))
+                            plan = plan_text(fact, services, data['first'], mileage, today)
+                            if local.get('specs_source') == 'Anúncio público associado por matrícula':
+                                plan = f'Aplicável se a identificação anunciada se confirmar. {plan}'
+                            plans.append((fact['component'], plan))
+                        elif kind == 'maintenance' and fact['edition_year'] and not data['model_year']:
+                            note = ('Ano-modelo por confirmar', 'Confirmar o ano-modelo para selecionar o manual de manutenção.')
+                            if note not in identity_rows:
+                                identity_rows.append(note)
                         elif kind in ('breakdown', 'inspection'):
                             link(fact)
                             label = 'Assistências · ADAC' if kind == 'breakdown' else 'Inspeções · TÜV'
@@ -301,7 +319,8 @@ def candidate_rows(candidates, link):
 
 
 def applicable(fact, data, families):
-    if (fact['model'] and fact['model'] != data['model'] or fact['fuel'] and fact['fuel'] != data['fuel']
+    if (fact['model'] and fact['model'] != model_name(data['make'], data['model'])
+            or fact['fuel'] and fact['fuel'] != data['fuel']
             or fact['family'] and fact['family'] not in families):
         return False
     if fact['generation'] and data['generation'] and normalized(fact['generation']) != data['generation']:
@@ -315,6 +334,8 @@ def applicable(fact, data, families):
 
 
 def applies_plan(fact, direct, data):
+    if fact['edition_year'] and fact['edition_year'] != data['model_year']:
+        return False
     if fact['gearbox'] and fact['gearbox'] != data['gearbox']:
         return False
     if not fact['generation']:

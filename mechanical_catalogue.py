@@ -30,7 +30,7 @@ CREATE TABLE knowledge (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, family TEXT,
     component TEXT NOT NULL, symptom TEXT, consequence TEXT, check_text TEXT NOT NULL,
     months INTEGER, km INTEGER, first_months INTEGER, first_km INTEGER, operation TEXT,
     price_min NUMERIC, price_max NUMERIC, source_id TEXT NOT NULL REFERENCES source,
-    confirmation TEXT NOT NULL, conditions TEXT NOT NULL);
+    confirmation TEXT NOT NULL, conditions TEXT NOT NULL, edition_year INTEGER);
 CREATE INDEX knowledge_family ON knowledge (family, make, model);
 """
 
@@ -46,7 +46,7 @@ VARIANT_COLUMNS = ('make', 'model', 'version', 'generation', 'engine_code', 'fam
 KNOWLEDGE_COLUMNS = ('kind', 'family', 'make', 'model', 'generation', 'fuel', 'gearbox', 'production_from',
                      'production_to', 'component', 'symptom', 'consequence', 'check_text', 'months', 'km',
                      'first_months', 'first_km', 'operation', 'price_min', 'price_max', 'source_id',
-                     'confirmation', 'conditions')
+                     'confirmation', 'conditions', 'edition_year')
 
 
 def number(value):
@@ -94,7 +94,7 @@ def build(target=INDEX):
                 insert(db, 'variant', VARIANT_COLUMNS, seed['variants'])
                 insert(db, 'variant', VARIANT_COLUMNS, ademe_variants())
                 insert(db, 'knowledge', KNOWLEDGE_COLUMNS, seed['knowledge'])
-                db.execute('PRAGMA user_version = 1')
+                db.execute('PRAGMA user_version = 2')
             if db.execute('PRAGMA integrity_check').fetchone() != ('ok',):
                 raise ValueError('Catálogo SQLite inválido.')
         os.chmod(staged, 0o644)
@@ -116,7 +116,7 @@ def coverage(path=INDEX):
             'variantes técnicas': 'SELECT count(*) FROM variant',
             'famílias': 'SELECT count(DISTINCT family) FROM variant',
             'problemas': "SELECT count(*) FROM knowledge WHERE kind='problem'",
-            'planos': "SELECT count(*) FROM (SELECT DISTINCT family, make, model, generation FROM knowledge WHERE kind='maintenance')",
+            'planos': "SELECT count(*) FROM (SELECT DISTINCT family, make, model, generation, edition_year FROM knowledge WHERE kind='maintenance')",
             'operações': "SELECT count(*) FROM knowledge WHERE kind='maintenance'",
             'referências de custo': "SELECT count(*) FROM knowledge WHERE kind='cost'",
         }.items()}

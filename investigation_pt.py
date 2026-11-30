@@ -13,13 +13,14 @@ def norm(value):
 COLORS = {'preto':'Preto','black':'Preto','branco':'Branco','white':'Branco','cinzento':'Cinzento','cinza':'Cinzento','grey':'Cinzento','gray':'Cinzento','prateado':'Prateado','silver':'Prateado','vermelho':'Vermelho','red':'Vermelho','azul':'Azul','blue':'Azul','verde':'Verde','green':'Verde','castanho':'Castanho','brown':'Castanho','bege':'Bege','beige':'Bege','amarelo':'Amarelo','yellow':'Amarelo','laranja':'Laranja','orange':'Laranja','roxo':'Roxo','purple':'Roxo','dourado':'Dourado','gold':'Dourado','rosa':'Rosa','pink':'Rosa'}
 FUEL = {'gasolina':'Gasolina','petrol':'Gasolina','gasoline':'Gasolina','gasoleo':'Gasóleo','diesel':'Gasóleo','eletrico':'Elétrico','electric':'Elétrico','gpl':'GPL','lpg':'GPL'}
 GEAR = {'manual':'Manual','automatica':'Automática','automatico':'Automática','automatic':'Automática','manual gearbox':'Manual','automatic gearbox':'Automática','cvt':'CVT','dct':'DCT'}
-LABELS = {'make':'Marca','model':'Modelo','vehicle_type':'Tipo de veículo','version':'Versão','abs':'ABS','power_cv':'Potência (cv)','battery_kwh':'Capacidade anunciada da bateria','color':'Cor','fuel':'Combustível','transmission':'Caixa','doors':'Portas','engine_size':'Cilindrada','power_kw':'Potência (kW)','co2':'CO₂','vin':'VIN'}
+LABELS = {'make':'Marca','model':'Modelo','vehicle_type':'Tipo de veículo','version':'Versão','model_year':'Ano-modelo anunciado','abs':'ABS','power_cv':'Potência (cv)','battery_kwh':'Capacidade anunciada da bateria','color':'Cor','fuel':'Combustível','transmission':'Caixa','doors':'Portas','engine_size':'Cilindrada','power_kw':'Potência (kW)','co2':'CO₂','vin':'VIN'}
 UNITS = {'battery_kwh':' kWh','power_cv':' cv','engine_size':' cm³','power_kw':' kW','co2':' g/km'}
 # Exact field labels and bounded values; never take a colour from a photograph.
 PATTERNS = {
  'make':r'^\s*marca\s*[:=]\s*([\w .-]{2,45})[ \t]*$',
  'model':r'^\s*modelo\s*[:=]\s*([\w .-]{1,55})[ \t]*$',
  'version':r'^\s*vers[aã]o\s*[:=]\s*([\w .-]{1,55})[ \t]*$',
+ 'model_year':r'^\s*(?:ano[- ]modelo|model year)\s*[:=]\s*([0-9]{4})[ \t]*$',
  'abs':r'^\s*ABS\s*[:=]\s*(sim|n[aã]o|opcional|de s[eé]rie)[ \t]*$',
  'vehicle_type':r'^\s*(?:tipo de ve[ií]culo|categoria)\s*[:=]\s*(motociclo|moto|autom[oó]vel)[ \t]*$',
  'color':r'(?:cor(?: exterior)?|cor da carroçaria)\s*[:=]\s*([A-Za-zÀ-ÿ]+)',
@@ -39,6 +40,8 @@ def canonical(key,v):
     if key in ('make', 'model', 'version'):
         value = ' '.join(str(v).split())
         return value if re.fullmatch(r'[\w .-]{1,55}', value) and re.search(r'[A-Za-z]', value) else None
+    if key == 'model_year':
+        return int(v) if re.fullmatch(r'[0-9]{4}', str(v)) and 1886 <= int(v) <= 2100 else None
     if key == 'abs':
         return {'sim':'Sim','nao':'Não','opcional':'Opcional','de serie':'De série'}.get(norm(v))
     if key == 'vehicle_type':

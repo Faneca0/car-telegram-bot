@@ -739,7 +739,7 @@ async def _report(msg, context, kind, identifier, key):
         if not independent and not history.get('identity_conflict'):
             published = photos.get('technical_evidence') or {}
             independent = {field: values[0] for field, values in published.items()
-                           if field in ('make', 'model', 'fuel', 'engine_size', 'power_kw', 'version', 'battery_kwh')
+                           if field in ('make', 'model', 'fuel', 'engine_size', 'power_kw', 'version', 'battery_kwh', 'model_year')
                            and len(values) == 1}
             if independent:
                 independent['specs_source'] = 'Anúncio público associado por matrícula'

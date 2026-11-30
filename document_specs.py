@@ -40,6 +40,7 @@ FIELDS = {
     'commercial_version': ('Versão comercial', r'versão comercial|commercial version'),
     'gearbox_code': ('Código da caixa', r'código da caixa|gearbox code|getriebekennbuchstabe'),
     'gearbox': ('Tipo de caixa', r'tipo de caixa|gearbox type|transmission type'),
+    'model_year': ('Ano-modelo', r'ano[- ]modelo|model year|année[- ]modèle'),
     'production_date': ('Data de produção', r'data de (?:produção|fabrico)|production date|date de fabrication'),
     'co2_nedc': ('CO₂ NEDC', r'CO[₂2] NEDC'),
     'fuel_consumption': ('Consumo de combustível homologado', r'consumo de combustível homologado|certified fuel consumption'),
@@ -115,6 +116,9 @@ def normalize(key, value):
         match = re.fullmatch(r'([0-9]{1,7}(?:[.,][0-9]{1,2})?)(?:\s*(?:€|EUR))?', value, re.I)
         if match:
             return f"{Decimal(match.group(1).replace(',', '.')):.2f} €"
+    elif key == 'model_year':
+        if re.fullmatch(r'[0-9]{4}', value) and 1886 <= int(value) <= 2100:
+            return value
     elif key in NUMERIC:
         lo, hi, unit = NUMERIC[key]
         match = re.fullmatch(r'(\d{1,6}(?:[.,]\d{1,4})?)(?:\s*' + re.escape(unit) + r')?' if unit

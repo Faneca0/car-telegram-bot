@@ -14,6 +14,7 @@ OPERATIONS = {
     'pneus': 'pneus', 'revisao': 'revisão periódica', 'embraiagem': 'embraiagem e bimassa',
     'turbo': 'turbo', 'injetores': 'injetores', 'travoes': 'travões', 'suspensao': 'suspensão',
     'eletrico': 'sistema elétrico', 'carregador': 'carregador interno',
+    'redutor': 'óleo do redutor', 'arrefecimento_ev': 'sistema de arrefecimento',
     'inversor': 'inversor', 'motor_eletrico': 'motor elétrico', 'bomba_calor': 'bomba de calor',
 }
 

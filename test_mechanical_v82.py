@@ -15,6 +15,7 @@ import clean_dashboard
 import database
 import document_specs
 import finance_report
+import investigation_pt
 import mechanical_catalogue
 import mechanical_report
 import pdf_report
@@ -101,6 +102,45 @@ class MechanicalCatalogueTests(TestCase):
                     'renault', 'dacia', 'ford', 'fiat', 'toyota', 'hyundai', 'kia', 'volvo', 'nissan', 'mazda', 'tesla'}
         with mechanical_catalogue.connect() as db:
             self.assertLessEqual(expected, {row[0] for row in db.execute('SELECT DISTINCT make FROM variant')})
+
+    def test_electric_plans_use_the_applicable_manufacturer_edition(self):
+        def report(make, model, fuel='Elétrico', local=None, **data):
+            rows = docs(make=make, model=model, fuel=fuel, **data)
+            return sections(mechanical_report.build(rows, local or {}, [], mileage=65000, today=TODAY))
+
+        ev6 = dict(report('Kia', 'EV6', local={'year': 2026})['Manutenção preventiva'])
+        self.assertIn('120 meses / 180 000 km', ev6['líquido de refrigeração'])
+        self.assertIn('48 meses / 60 000 km', ev6['óleo do redutor'])
+        niro = dict(report('Kia', 'e-Niro', model_year='2022')['Manutenção preventiva'])
+        self.assertIn('36 meses / 60 000 km', niro['líquido de refrigeração'])
+        self.assertIn('confirmar comprovativo', niro['líquido de refrigeração'])
+        self.assertIn('24 meses', dict(report('Škoda', 'Enyaq')['Manutenção preventiva'])['revisão periódica'])
+        self.assertNotIn('Manutenção preventiva', report('Kia', 'Niro', 'Híbrido', model_year='2022'))
+        self.assertNotIn('Manutenção preventiva', report('Kia', 'EV6', model_year='2025'))
+        unknown = report('Kia', 'EV6', first_registration='2026-01-01')
+        self.assertNotIn('Manutenção preventiva', unknown)
+        self.assertIn('Ano-modelo por confirmar', dict(unknown['Identificação mecânica']))
+        conflict = report('Kia', 'EV6', local={'year': 2025}, model_year='2026')
+        self.assertIn('Correspondência suspensa', dict(conflict['Identificação mecânica']))
+        self.assertNotIn('Manutenção preventiva', conflict)
+
+    def test_public_exact_plate_can_supply_explicit_model_year(self):
+        def evidence(label):
+            return investigation_pt.extract([{'results': [{
+                'url': 'https://www.standvirtual.com/carros/anuncio/kia-ev6-ID8P1234.html',
+                'content': f'Matrícula: AB-12-CD\nMarca: Kia\nModelo: EV6\n'
+                           f'Combustível: Elétrico\n{label}: 2026',
+            }]}], 'AB-12-CD')
+
+        self.assertNotIn('model_year', evidence('Ano de matrícula'))
+        local = {key: values[0] for key, values in evidence('Ano-modelo').items()}
+        self.assertEqual(local['model_year'], 2026)
+        local['specs_source'] = 'Anúncio público associado por matrícula'
+        report = sections(mechanical_report.build([], local, [], today=TODAY))
+        self.assertIn('se a identificação anunciada se confirmar',
+                      dict(report['Manutenção preventiva'])['líquido de refrigeração'])
+        self.assertEqual(document_specs.extract(f'VIN: {VIN}\nAno-modelo: 2026', 'VIN', VIN),
+                         {'model_year': '2026'})
 
     def test_quotes_and_history_need_identity_and_confirmation(self):
         text = f"""VIN: {VIN}
