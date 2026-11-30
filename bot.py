@@ -40,6 +40,7 @@ import history_sources as hs
 import portugal_costs
 import mechanical_pt
 import mechanical_report
+import portugal_history
 import sqlite3
 import vehicle_photos
 import listing_history
@@ -637,7 +638,17 @@ async def _report(msg, context, kind, identifier, key):
     if kind != 'UK' and not history.get('identity_conflict'):
         history['document_specs'] = document_specs.display(stored)
         history['document_inspections'] = inspection_rows(all_events)
+        history['pt_claims'] = sorted({day for e in stored if e.get('event_type') == portugal_history.CLAIM
+                                      and (day := _event_date(e))}, reverse=True)
         declared_profile = (vehicle or {}).get(PROFILE) or {}
+    if kind == 'PLATE' and not history.get('identity_conflict'):
+        history['pt_history_scope'] = [
+            ('Inspeções PT', 'Comprovativo associado' if any(
+                e.get('source') == portugal_history.SOURCE for e in stored)
+                else 'Por confirmar · pede o relatório ao IMT.'),
+            ('Sinistros', 'Datas indicadas em comprovativo associado' if history.get('pt_claims')
+             else 'Por confirmar · pede declaração ou peritagem ao titular do seguro.'),
+        ]
     if not history.get('identity_conflict'):
         for event in stored if kind != 'UK' else []:
             if event.get('event_type') == 'SoH documental':
@@ -1184,10 +1195,11 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply(msg, f"PDF não processado: {exc}")
         return
     events = result["events"]
+    pt_history = result.get('pt_history_kind')
     warnings = result["warnings"]
     if warnings:
         await _reply(msg, "Avisos de extração:\n" + "\n".join(warnings))
-    if _ai_allowed(context) and result["full_text"].strip():
+    if not pt_history and _ai_allowed(context) and result["full_text"].strip():
         try:
             summary = await asyncio.to_thread(transcribe_and_summarize_text, result["full_text"], mode="PDF automóvel")
             if summary:
@@ -1198,6 +1210,13 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await _reply(msg, f"{len(events)} leituras candidatas. Nenhum registo guardado: seleciona VIN ou matrícula e reenvia o PDF.")
         return
     kind, identifier, key = selected
+    if pt_history:
+        identity = portugal_history.identity(result['full_text'])
+        field = {'VIN': 'vin', 'PLATE': 'plate'}.get(kind)
+        expected = identifier.replace('-', '') if field == 'plate' else identifier
+        if not identity or not field or identity[field] != expected:
+            await _reply(msg, 'Este comprovativo exige VIN ou matrícula explícitos e coincidentes. Seleciona o identificador indicado no PDF e reenvia-o.')
+            return
     foreign = any(e.get('source') in DOCUMENT_SOURCES for e in events)
     if kind != 'VIN' and foreign:
         await _reply(msg, 'Seleciona o VIN do próprio veículo e reenvia o relatório estrangeiro.')
@@ -1207,6 +1226,15 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     usable = [e for e in events if _event_date(e) and e.get("mileage_kind") == "odometer" and isinstance(e.get("mileage"), int) and not isinstance(e.get("mileage"), bool)]
     doc_evidence=hs.document_candidates(result['full_text'],kind,identifier)
+    if pt_history == 'insurance':
+        doc_evidence['mentions'] = []
+        dates = portugal_history.claim_dates(result['full_text'])
+        if len(dates) > 25:
+            await _reply(msg, 'Divide o documento em excertos com identificação e até 25 datas de sinistro.')
+            return
+        doc_evidence['claim_dates'] = dates
+        if dates:
+            await _reply(msg, 'Datas indicadas no comprovativo: ' + ', '.join(dates) + '. Confirma no original.')
     if kind=='PLATE':
         old,_=await _db(get_vehicle_data,key)
         linked=(old or {}).get('independent_vin_v5')
@@ -1228,10 +1256,10 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if measurement:
         doc_evidence['battery_measurement'] = measurement
         await _reply(msg, f"SoH medido indicado no PDF: {measurement['percent']:g}% em {measurement['date']}. Confirma a medição no original antes de associar.")
-    if not specs and not mechanical_events and not measurement and not usable and not doc_evidence['mentions'] and not doc_evidence['vin']:
+    if not specs and not mechanical_events and not measurement and not usable and not doc_evidence['mentions'] and not doc_evidence['vin'] and not doc_evidence.get('claim_dates'):
         await _reply(msg, "Nenhuma leitura real com data utilizável ou menção documental com identidade coincidente foi encontrada. Não foram acrescentados registos.")
         return
-    limit = 60 if foreign else 15
+    limit = 60 if foreign or pt_history else 15
     preview_rows = []
     for event in usable[:limit]:
         reading = f"{_event_date(event)} — {event['mileage']:,} km".replace(',', ' ')
@@ -1256,6 +1284,21 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
     token = _pending(context, update.effective_user.id, {"kind": "pdf", "selected": selected, "events": usable, "source": name, "doc_evidence": doc_evidence})
     await msg.reply_text(f"Associar os dados candidatos do documento a {identifier}?",
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Associar", callback_data=f"save:{token}"), InlineKeyboardButton("Cancelar", callback_data=f"cancel:{token}")]]))
+
+
+async def official_history_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    await update.effective_message.reply_text(
+        'Seleciona o veículo e envia o DUA para associar matrícula e VIN. '
+        'Pede ao IMT o relatório das inspeções pela matrícula e envia o PDF. '
+        'O titular do seguro pode pedir a declaração de sinistros e partilhar as peritagens autorizadas.',
+        reply_markup=InlineKeyboardMarkup([
+            [InlineKeyboardButton('Documentos do veículo', url=portugal_history.DUA)],
+            [InlineKeyboardButton('Relatório de inspeções · IMT', url=portugal_history.IMT)],
+            [InlineKeyboardButton('Identificar seguradora · ASF', url=portugal_history.ASF)],
+        ]),
+    )
 
 
 async def finance_cmd(update, context):
@@ -1371,6 +1414,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for field, value in evidence.get('specs', {}).items():
             await _db(add_event, key, None, 'Ficha documental: ' + field, None,
                       pending['source'], value, reliability='baixa')
+        for when in evidence.get('claim_dates', ()):
+            await _db(add_event, key, when, portugal_history.CLAIM, None, 'Documento de seguro/peritagem',
+                      'Data de sinistro indicada em documento associado pelo utilizador.', reliability='baixa')
         for event_type, when, details in evidence.get('mechanical_events', ()):
             await _db(add_event, key, when, event_type, None, pending['source'], details, reliability='baixa')
         measurement = evidence.get('battery_measurement')
@@ -1420,7 +1466,7 @@ def main():
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("historial", official_history_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))

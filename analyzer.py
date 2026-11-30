@@ -253,10 +253,14 @@ def parse_pdf_detailed(file_path: str, *, enable_ocr: bool = True, force_ocr: bo
             events = foreign
             if not events:
                 issues.append("Relatório estrangeiro detetado. Verifica o VIN, a data e a leitura de quilometragem no original.")
-        if not events:
+        import portugal_history
+        portuguese = portugal_history.kind(texts) if foreign is None else None
+        if portuguese:
+            events = portugal_history.readings(texts, digest, methods, portuguese)
+        if not events and portuguese != 'insurance':
             issues.append("Nenhuma leitura candidata extraída; verifica o documento manualmente.")
         return {"events": events, "full_text": "\n".join(texts), "warnings": issues,
-                "source": path.name, "source_hash": digest, "pages": len(texts)}
+                "source": path.name, "source_hash": digest, "pages": len(texts), "pt_history_kind": portuguese}
     except DocumentError:
         raise
     except Exception:
