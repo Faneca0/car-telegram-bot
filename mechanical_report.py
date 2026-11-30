@@ -22,6 +22,8 @@ def model_name(make, value):
     name = normalized(value)
     if make == 'kia' and name in ('e niro', 'niro ev'):
         return 'niro'
+    if make == 'mazda' and name == 'mazda 3':
+        return 'mazda3'
     return name
 
 
@@ -64,6 +66,8 @@ def technical_data(rows, local):
     gearbox = {'manual': 'manual', 'automatic': 'automatic', 'automatica': 'automatic',
                'automatico': 'automatic', 'cvt': 'automatic', 'dsg': 'automatic'}.get(gearbox)
     model = normalized(doc.get('model') or local.get('model'))
+    if make == 'mazda':
+        model = model_name(make, model)
     if make == 'bmw':
         model = re.sub(r'^([3456]) series$', r'serie \1', model)
     data = dict(make=make, model=model,
@@ -232,7 +236,7 @@ def build(document_rows, local, stored, *, mileage=None, measured=False, identit
                 identity_rows.append(('Código documental', doc['engine_code']))
             if not conflicts:
                 identity_rows.extend(candidate_rows(narrowed, link))
-                if not direct:
+                if len(families) != 1:
                     identity_rows.append(('Dados para confirmar', 'Código de motor, geração, potência, caixa e tipo/variante/versão no CoC.'))
                 for fact in db.execute('SELECT k.*, s.name, s.url, s.reference_date, s.market FROM knowledge k '
                                        'JOIN source s ON s.id=k.source_id WHERE k.make=? OR k.make IS NULL',
@@ -348,7 +352,7 @@ def applies_plan(fact, direct, data):
         return False
     if not fact['generation']:
         return True
-    return any(row['family'] == fact['family'] and row['generation'] == fact['generation'] for row in direct)
+    return {(row['family'], row['generation']) for row in direct} == {(fact['family'], fact['generation'])}
 
 
 def plan_text(plan, services, first, km, today):

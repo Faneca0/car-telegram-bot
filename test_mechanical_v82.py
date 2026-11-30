@@ -124,6 +124,29 @@ class MechanicalCatalogueTests(TestCase):
         self.assertIn('Correspondência suspensa', dict(conflict['Identificação mecânica']))
         self.assertNotIn('Manutenção preventiva', conflict)
 
+    def test_mazda3_bp_requires_the_engine_family_for_maintenance(self):
+        def report(model='Mazda3', generation='BP', fuel='Híbrido', cc='1998 cm³',
+                   power='', gearbox='Manual'):
+            rows = docs(make='Mazda', model=model, generation=generation, fuel=fuel,
+                        displacement=cc, power=power, gearbox=gearbox)
+            return sections(mechanical_report.build(rows, {}, [], mileage=70000, today=TODAY))
+
+        skyactiv_g = dict(report(model='Mazda 3', power='90 kW')['Manutenção preventiva'])
+        self.assertIn('120 000 km', skyactiv_g['velas de ignição'])
+        self.assertIn('180 000 km', skyactiv_g['óleo da caixa manual'])
+        skyactiv_x = dict(report(power='132 kW', gearbox='Automática')['Manutenção preventiva'])
+        self.assertIn('64 000 km', skyactiv_x['velas de ignição'])
+        self.assertIn('indicador de manutenção', skyactiv_x['óleo e filtro do motor'])
+        self.assertNotIn('óleo da caixa manual', skyactiv_x)
+        diesel = dict(report(fuel='Diesel', cc='1759 cm³', power='85 kW')['Manutenção preventiva'])
+        self.assertIn('120 meses / 200 000 km', diesel['líquido de refrigeração'])
+        self.assertNotIn('velas de ignição', diesel)
+        ambiguous = report()
+        self.assertIn('Famílias possíveis', dict(ambiguous['Identificação mecânica']))
+        self.assertNotIn('Manutenção preventiva', ambiguous)
+        self.assertNotIn('Manutenção preventiva', report(power='137 kW'))
+        self.assertNotIn('Manutenção preventiva', report(generation='BM', power='90 kW'))
+
     def test_sportage_plans_distinguish_engine_fuel_and_timing_belt_operations(self):
         def report(fuel, *, year='2024', cc='1598 cm³', events=()):
             rows = docs(make='Kia', model='Sportage', fuel=fuel, model_year=year, displacement=cc)
