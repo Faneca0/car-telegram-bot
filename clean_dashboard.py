@@ -125,7 +125,22 @@ def public_links(photos, history):
             for label, url in links if (parsed := urlsplit(url)).hostname]
 
 
-def blocks(fields, analysis, report, provider=None, history=None, photos=None):
+def _internal_displacement_warning(rows):
+    import re
+    data=[(str(r[0]).casefold(),str(r[1])) for r in rows if isinstance(r,(tuple,list)) and len(r)==2]
+    cc=next((v for k,v in data if k=="cilindrada"),"")
+    m=re.fullmatch(r"([0-9]{3,5})(?:cm[³3]|cc)?",cc.lower().replace(" ","").replace(".",""))
+    if not m: return None
+    actual=int(m.group(1))
+    versions=[v for k,v in data if k=="versão possível"]
+    matches=[re.search(r"(?<![0-9.,])([0-9][.,][0-9])[ ]*(?:TFSI|TSI|TDI|TDCI|CDTI|HDI|DCI|JTD|TCE|GDI|MPI|THP|PURETECH|BLUEHDI)(?![A-Z0-9])",v,re.I) for v in versions]
+    if not matches or not all(matches): return None
+    nominal=sorted({round(float(x.group(1).replace(",","."))*1000) for x in matches})
+    if any(abs(actual-x)<=100 for x in nominal): return None
+    return str(actual)+" cm³ incompatível com as motorizações possíveis ("+", ".join(str(x)+" cm³ nominais" for x in nominal)+"). Confirmar no DUA."
+
+
+def blocks(fields, analysis, report, provider=None, history=None, photos=None, show_investigation=False):
     """Positive allowlists, not a blacklist of unavailable prose. Keep source metadata in collectors; render only useful values."""
     provider=provider or {}; history=history or {}; photos=photos or {}; fields=fields or {}; analysis=analysis or {}
     remote=provider.get('fields',{}) if provider.get('status')=='ok' else {}; mot=history.get('mot') or {}
@@ -164,6 +179,21 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         declared, contradictions = investigation_pt.compare(photos.get('technical_evidence') or {},spec)
         add('Características anunciadas',declared,'Informação declarada em anúncios; não confirmada.')
         add('Divergências nos dados',contradictions,'Indícios documentais; não são prova de erro ou fraude.')
+    if show_investigation and not history.get("identity_conflict"):
+        warning=_internal_displacement_warning(rows)
+        if warning: add("Validação técnica",[row("Cilindrada",warning)],"Rever a avaliação comercial se depender da motorização.")
+
+    if show_investigation:
+        def _status_painel(d):
+            if not isinstance(d,dict) or not d.get("status"): return "Sem estado registado"
+            return {"ok":"Resposta recebida","partial":"Resultado parcial","disabled":"Desativado","unavailable":"Indisponível","error":"Erro na consulta","restricted":"Consulta restrita","not_found":"Sem resultados encontrados"}.get(d.get("status"),"Estado não confirmado")
+        if history.get("identity_conflict"):
+            add("Estado da investigação",[row("Identidade","Conflito por esclarecer")])
+        else:
+            ps=_status_painel(photos)
+            if photos.get("status") in ("ok","partial") and not photos.get("photos"): ps += " · sem fotografias validadas"
+            add("Estado da investigação",[row("Descodificação VIN",_status_painel(history.get("vpic"))),row("Pesquisa internacional",_status_painel(history.get("vin_web"))),row("Fotografias reais",ps),row("Leilões",_status_painel(history.get("auction"))),row("Inspeções",_status_painel(history.get("mot"))),row("Análise visual IA",_status_painel(history.get("visual")))],"A ausência de resultados não comprova a ausência de histórico.")
+
     inspection=[]
     if remote.get('mot_status') in ('Valid','NotValid'):
         inspection.append(row('Estado indicado','Válida' if remote['mot_status']=='Valid' else 'Não válida'))
@@ -421,9 +451,9 @@ def model_photo(fields, provider=None):
     return lookup(fields)
 
 
-def render(identifier, fields, analysis, report, provider=None, history=None, photos=None, model=None):
+def render(identifier, fields, analysis, report, provider=None, history=None, photos=None, model=None, show_investigation=False):
     """PNG pages; only split if the Telegram photo dimension limit requires it."""
-    items=blocks(fields,analysis,report,provider,history,photos); pages=[]; im=None; d=None; y=0; current=''; credits=[]
+    items=blocks(fields,analysis,report,provider,history,photos,show_investigation=show_investigation); pages=[]; im=None; d=None; y=0; current=''; credits=[]
     name=join(fields.get('make'),fields.get('model')).replace(' · ',' ') or 'Consulta automóvel'
     def text(x,y,s,size=32,color=INK,bold=False): d.text((x,y),str(s),font=font(size,bold),fill=color)
     def wrap(s,width,size,bold=False):
@@ -517,7 +547,7 @@ def render(identifier, fields, analysis, report, provider=None, history=None, ph
         text(M+24,y+72,'Frente ↑',23,MUTED)
         text(M+24,y+259,'A amarelo: zonas suspeitas · restantes zonas não avaliadas',22,AMBER)
         y+=340
-    items = compact_blocks(items)
+    items = compact_blocks(items, show_investigation=show_investigation)
     # The first OCR-matched photo goes in the header; never repeat it below.
     for b in list(items):
         if b['title']=='Fotografias públicas' and b['images']:
@@ -541,7 +571,7 @@ def render(identifier, fields, analysis, report, provider=None, history=None, ph
     if not items and name=='Consulta automóvel': y=lines(M,y,empty_message(provider),W-2*M,30,MUTED)+20
     finish(); return pages
 
-def compact_blocks(items):
+def compact_blocks(items, *, show_investigation=False):
     """Keep actionable results and flag disputed values at their point of display."""
     disputed_displacement = any(
         label.casefold() == 'cilindrada'
@@ -557,7 +587,7 @@ def compact_blocks(items):
     compact = []
     for block in items:
         title = block['title']
-        if title in ('Estado da investigação', 'Fontes da investigação', 'Fontes mecânicas', 'Ligações dos registos públicos', 'Fontes de carregamento'):
+        if title in ('Fontes da investigação', 'Fontes mecânicas', 'Ligações dos registos públicos', 'Fontes de carregamento') or (title == 'Estado da investigação' and not show_investigation):
             continue
         rows = block['rows']
         if title == 'Ficha técnica':

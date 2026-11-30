@@ -13,10 +13,14 @@ def norm(value):
 COLORS = {'preto':'Preto','black':'Preto','branco':'Branco','white':'Branco','cinzento':'Cinzento','cinza':'Cinzento','grey':'Cinzento','gray':'Cinzento','prateado':'Prateado','silver':'Prateado','vermelho':'Vermelho','red':'Vermelho','azul':'Azul','blue':'Azul','verde':'Verde','green':'Verde','castanho':'Castanho','brown':'Castanho','bege':'Bege','beige':'Bege','amarelo':'Amarelo','yellow':'Amarelo','laranja':'Laranja','orange':'Laranja','roxo':'Roxo','purple':'Roxo','dourado':'Dourado','gold':'Dourado','rosa':'Rosa','pink':'Rosa'}
 FUEL = {'gasolina':'Gasolina','petrol':'Gasolina','gasoline':'Gasolina','gasoleo':'Gasóleo','diesel':'Gasóleo','eletrico':'Elétrico','electric':'Elétrico','gpl':'GPL','lpg':'GPL'}
 GEAR = {'manual':'Manual','automatica':'Automática','automatico':'Automática','automatic':'Automática','manual gearbox':'Manual','automatic gearbox':'Automática','cvt':'CVT','dct':'DCT'}
-LABELS = {'make':'Marca','model':'Modelo','vehicle_type':'Tipo de veículo','version':'Versão','model_year':'Ano-modelo anunciado','abs':'ABS','power_cv':'Potência (cv)','battery_kwh':'Capacidade anunciada da bateria','color':'Cor','fuel':'Combustível','transmission':'Caixa','doors':'Portas','engine_size':'Cilindrada','power_kw':'Potência (kW)','co2':'CO₂','vin':'VIN'}
+ORIGINS = {"nacional":"Nacional", "importado":"Importado", "importada":"Importado"}
+COUNTRIES = {"portugal":"Portugal", "franca":"França", "alemanha":"Alemanha", "belgica":"Bélgica", "espanha":"Espanha", "paises baixos":"Países Baixos", "holanda":"Países Baixos", "italia":"Itália", "suica":"Suíça", "luxemburgo":"Luxemburgo", "reino unido":"Reino Unido"}
+LABELS = {"origin":"Origem anunciada", "origin_country":"País de proveniência anunciado", 'make':'Marca','model':'Modelo','vehicle_type':'Tipo de veículo','version':'Versão','model_year':'Ano-modelo anunciado','abs':'ABS','power_cv':'Potência (cv)','battery_kwh':'Capacidade anunciada da bateria','color':'Cor','fuel':'Combustível','transmission':'Caixa','doors':'Portas','engine_size':'Cilindrada','power_kw':'Potência (kW)','co2':'CO₂','vin':'VIN'}
 UNITS = {'battery_kwh':' kWh','power_cv':' cv','engine_size':' cm³','power_kw':' kW','co2':' g/km'}
 # Exact field labels and bounded values; never take a colour from a photograph.
 PATTERNS = {
+ "origin":r"(?:origem(?: do ve[ií]culo)?)\s*[:=]\s*(nacional|importad[oa])\b",
+ "origin_country":r"(?:pa[ií]s de proveni[eê]ncia|pa[ií]s de importa[cç][aã]o|importado de)\s*[:=]\s*(Portugal|França|Franca|Alemanha|Bélgica|Belgica|Espanha|Países Baixos|Holanda|Itália|Italia|Suíça|Suica|Luxemburgo|Reino Unido)\b",
  'make':r'^\s*marca\s*[:=]\s*([\w .-]{2,45})[ \t]*$',
  'model':r'^\s*modelo\s*[:=]\s*([\w .-]{1,55})[ \t]*$',
  'version':r'^\s*vers[aã]o\s*[:=]\s*([\w .-]{1,55})[ \t]*$',
@@ -37,6 +41,8 @@ PATTERNS = {
 
 
 def canonical(key,v):
+    if key=="origin": return ORIGINS.get(norm(v))
+    if key=="origin_country": return COUNTRIES.get(norm(v))
     if key in ('make', 'model', 'version'):
         value = ' '.join(str(v).split())
         return value if re.fullmatch(r'[\w .-]{1,55}', value) and re.search(r'[A-Za-z]', value) else None
