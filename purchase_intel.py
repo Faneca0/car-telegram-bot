@@ -79,7 +79,7 @@ def delete_observations(key):
         else: count=0
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='authorized_vehicle_facts'").fetchone():
             count+=c.execute('DELETE FROM authorized_vehicle_facts WHERE vehicle_key=?',(key,)).rowcount
-        count += c.execute("DELETE FROM events WHERE vin=? AND (event_type='SoH documental' OR event_type LIKE 'Ficha documental: %')", (key,)).rowcount
+        count += c.execute("DELETE FROM events WHERE vin=? AND (event_type IN ('SoH documental', 'Manutenção documental', 'Orçamento documental', 'Avaria documental') OR event_type LIKE 'Ficha documental: %')", (key,)).rowcount
         return count
 
 

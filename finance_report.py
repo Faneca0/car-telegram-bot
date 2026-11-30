@@ -175,7 +175,7 @@ def energy(doc, today):
     return rows, sum(values) if values and all(val is not None for val in values) else None
 
 
-def project(acquisition, annual_tax, annual_energy, doc):
+def project(acquisition, annual_tax, annual_energy, doc, repair_quotes=()):
     expenses = quantity(doc.get('annual_expenses'))
     annual = (annual_tax, annual_energy, expenses)
     missing = [name for name, value in zip(('aquisição', 'IUC', 'energia', 'outras despesas'), (acquisition, *annual))
@@ -192,7 +192,16 @@ def project(acquisition, annual_tax, annual_energy, doc):
         text = f'{money(total)} · ' + ('subtotal conhecido' if missing else 'desembolso acumulado')
         if resale is not None and not missing:
             text += f' · custo líquido {money(total - resale)}'
+        if len(repair_quotes) == 1:
+            low, high = repair_quotes[0]
+            extra = money(total + low) if low == high else f'{money(total + low)}–{money(total + high)}'
+            text += f' · com intervenção orçamentada: {extra}'
         rows.append((label, text))
+    if len(repair_quotes) == 1:
+        low, high = repair_quotes[0]
+        rows.append(('Intervenção única orçamentada', money(low) if low == high else f'{money(low)}–{money(high)}'))
+    if len(repair_quotes) > 1:
+        rows.append(('Orçamentos de oficina', 'Confirma se os trabalhos se sobrepõem antes de adicionar os valores à projeção.'))
     if missing:
         rows.append(('Elementos por apurar', ', '.join(missing)))
     if any(quantity(doc.get(f'resale_{year}')) is None for year in (1, 3, 5)):
@@ -200,7 +209,7 @@ def project(acquisition, annual_tax, annual_energy, doc):
     return rows
 
 
-def build(document_rows, kind, price, listings, market, *, today=None):
+def build(document_rows, kind, price, listings, market, *, today=None, repair_quotes=()):
     today = today or date.today()
     labels = dict(document_rows)
     doc = {key: labels[label] for key, (label, _) in document_specs.FIELDS.items() if label in labels}
@@ -226,5 +235,5 @@ def build(document_rows, kind, price, listings, market, *, today=None):
                        f'Introdução no consumo usada no cenário: {admission:%d/%m/%Y}. '
                        'IVA e restantes despesas exigem montantes explícitos, incluindo zero se aplicável.'),
         'energia': ('Combustível e carregamento', energy_rows, 'Consumo homologado. Perdas e taxas fixas excluídas.'),
-        'propriedade': ('Custos de propriedade · projeção', project(acquisition, iuc, annual, doc), PROJECTION),
+        'propriedade': ('Custos de propriedade · projeção', project(acquisition, iuc, annual, doc, repair_quotes), PROJECTION),
     }

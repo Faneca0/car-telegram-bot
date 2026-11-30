@@ -126,6 +126,10 @@ git -C "$root" archive "$target" | tar -x -C "$stage/source"
 (cd "$stage/source" && env -i PATH="$PATH" HOME="$stage" LANG=C.UTF-8 CAR_DB_PATH="$stage/validation.db" \
     LOCAL_AI_ENABLED=0 CONNECTORS_ALLOW_EXTERNAL=0 "$stage/validation-venv/bin/python" -m unittest discover -v)
 
+if [[ -f "$stage/source/mechanical_catalogue.py" ]]; then
+    (cd "$stage/source" && "$stage/validation-venv/bin/python" mechanical_catalogue.py)
+fi
+
 # Refresh only a catalogue already configured at the default location.
 if [[ ${CARBOT_REFRESH_CATALOGUE:-1} == 1 && -f $catalogue && ! -L $catalogue ]]; then
     (cd "$stage/source" && CONNECTORS_ALLOW_EXTERNAL=1 \

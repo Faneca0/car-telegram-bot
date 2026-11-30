@@ -35,6 +35,12 @@ FIELDS = {
     'range_wltp': ('Autonomia WLTP', r'autonomia WLTP|WLTP range'),
     'consumption': ('Consumo elétrico homologado', r'consumo elétrico homologado|certified electric consumption'),
     'co2_wltp': ('CO₂ WLTP', r'CO[₂2] WLTP'),
+    'engine_code': ('Código de motor', r'código (?:do|de) motor|engine code|code moteur|motorkennbuchstabe'),
+    'generation': ('Geração', r'geração|generation'),
+    'commercial_version': ('Versão comercial', r'versão comercial|commercial version'),
+    'gearbox_code': ('Código da caixa', r'código da caixa|gearbox code|getriebekennbuchstabe'),
+    'gearbox': ('Tipo de caixa', r'tipo de caixa|gearbox type|transmission type'),
+    'production_date': ('Data de produção', r'data de (?:produção|fabrico)|production date|date de fabrication'),
     'co2_nedc': ('CO₂ NEDC', r'CO[₂2] NEDC'),
     'fuel_consumption': ('Consumo de combustível homologado', r'consumo de combustível homologado|certified fuel consumption'),
     'particles': ('Partículas homologadas', r'partículas homologadas|certified particles'),
@@ -56,6 +62,8 @@ FIELDS = {
     'resale_3': ('Revenda ao fim de 3 anos', r'revenda ao fim de 3 anos'),
     'resale_5': ('Revenda ao fim de 5 anos', r'revenda ao fim de 5 anos'),
 }
+CONFLICT = 'Documentos associados divergem'
+
 PATTERNS = {key: re.compile(r'\s*(?:' + pattern + r')\s*[:=]\s*(.*?)\s*', re.I)
             for key, (_, pattern) in FIELDS.items()}
 NUMERIC = {'displacement': (1, 30000, 'cm³'), 'power': (1, 2000, 'kW'),
@@ -115,7 +123,7 @@ def normalize(key, value):
             number = float(match.group(1).replace(',', '.'))
             if lo <= number <= hi:
                 return f'{number:g}' + (' ' + unit if unit else '')
-    elif key in ('first_registration', 'portuguese_registration', 'approval_date', 'dav_deadline'):
+    elif key in ('first_registration', 'portuguese_registration', 'approval_date', 'dav_deadline', 'production_date'):
         stamp = _date(value)
         if stamp and day(stamp.isoformat(), allow_future=key in ('approval_date', 'dav_deadline')):
             return stamp.isoformat()
@@ -124,6 +132,8 @@ def normalize(key, value):
         return {'petrol': 'Gasolina', 'diesel': 'Gasóleo', 'electric': 'Elétrico',
                 'hybrid': 'Híbrido', 'plug-in': 'Híbrido plug-in', 'lpg': 'GPL'}.get(FUEL_CODES.get(normalized(value)))
     elif key in ('first_country', 'previous_country'):
+        if value.casefold() in ('us', 'eua', 'estados unidos', 'usa', 'united states'):
+            return 'Estados Unidos'
         from fiscal_pt import IUC_COUNTRIES
         if value.upper() in IUC_COUNTRIES:
             return value.upper() if value.casefold() not in COUNTRY_NAMES else COUNTRY_NAMES[value.casefold()]
@@ -136,7 +146,7 @@ def normalize(key, value):
     return None
 
 
-def extract(text, kind, identifier):
+def matches_identity(text, kind, identifier):
     text = text[:300000]
     vins = {item.group(1).upper() for item in VIN_LABEL.finditer(text)}
     vins.update(re.findall(r'(?im)^\s*E[.) :]+([A-Z0-9]{17})\s*$', text.upper()))
@@ -144,12 +154,17 @@ def extract(text, kind, identifier):
     plates.update(re.findall(r'(?im)^\s*A[.) :]+([A-Z0-9]{2}[ -]?[A-Z0-9]{2}[ -]?[A-Z0-9]{2})\s*$', text))
     plates = {re.sub(r'[ -]', '', plate).upper() for plate in plates}
     if len(vins) > 1 or len(plates) > 1 or any(not VIN.fullmatch(vin) for vin in vins):
-        return {}
+        return False
     if kind == 'VIN':
         matched = vins == {identifier}
     else:
         matched = kind == 'PLATE' and plates == {identifier.replace('-', '')}
-    if not matched:
+    return matched
+
+
+def extract(text, kind, identifier, *, include_conflicts=False):
+    text = text[:300000]
+    if not matches_identity(text, kind, identifier):
         return {}
     seen = defaultdict(set)
     for line in text.splitlines():
@@ -160,7 +175,10 @@ def extract(text, kind, identifier):
             if match:
                 seen[key].add(normalize(key, match.group(1)))
                 break
-    return {key: next(iter(values)) for key, values in seen.items() if len(values) == 1 and None not in values}
+    unique = {key: next(iter(values)) for key, values in seen.items() if len(values) == 1 and None not in values}
+    if include_conflicts:
+        unique.update({key: CONFLICT for key, values in seen.items() if len(values - {None}) > 1})
+    return unique
 
 
 def display(events):
@@ -169,13 +187,14 @@ def display(events):
         kind = str(item.get('event_type') or '')
         key = kind.removeprefix('Ficha documental: ')
         if kind.startswith('Ficha documental: ') and key in FIELDS:
-            value = normalize(key, item.get('details') or '')
+            details = item.get('details') or ''
+            value = CONFLICT if details == CONFLICT else normalize(key, details)
             if value:
                 fields[key].add(value)
-    rows = [(FIELDS[key][0], next(iter(values)) if len(values) == 1 else 'Documentos associados divergem')
+    rows = [(FIELDS[key][0], next(iter(values)) if len(values) == 1 else CONFLICT)
             for key, values in fields.items()]
     battery_sets = [fields.get(key, set()) for key in ('battery_gross', 'battery_usable')]
-    if all(len(values) == 1 for values in battery_sets):
+    if all(len(values) == 1 and CONFLICT not in values for values in battery_sets):
         gross, usable = (Decimal(next(iter(values)).split()[0]) for values in battery_sets)
         if usable > gross:
             labels = {FIELDS[key][0] for key in ('battery_gross', 'battery_usable')}
@@ -183,7 +202,7 @@ def display(events):
                     for label, value in rows]
     first = fields.get('first_registration', set())
     portuguese = fields.get('portuguese_registration', set())
-    if len(first) == len(portuguese) == 1 and next(iter(portuguese)) < next(iter(first)):
+    if len(first) == len(portuguese) == 1 and CONFLICT not in first | portuguese and next(iter(portuguese)) < next(iter(first)):
         rows = [(label, 'Datas incompatíveis · confirmar documentos')
                 if label == FIELDS['portuguese_registration'][0] else (label, value)
                 for label, value in rows]

@@ -46,11 +46,10 @@ def load(path, details, source):
     return published, index
 
 
-def consumption(document, today, number):
+def matches(document, today):
     key = identity(document)
     if not key:
-        return {}
-    candidates = {}
+        return
     for source in SOURCES:
         path = os.getenv(f'CARBOT_{source}_CATALOGUE')
         if not path:
@@ -62,19 +61,46 @@ def consumption(document, today, number):
             loaded = load(path, details, source)
         except (OSError, ValueError, RecursionError):
             continue
-        if not loaded or loaded[0] > today:
+        if loaded and loaded[0] <= today:
+            published, index = loaded
+            for row in index.get(key, ()):
+                yield source, published, row
+
+
+def specification(document, today):
+    codes = {}
+    for source, published, row in matches(document, today):
+        value = row.get('engine_code')
+        code = normalized(value)
+        if code:
+            codes.setdefault(code, []).append((str(value), source, published))
+    if not codes:
+        return [], set(), False
+    explicit = normalized(document.get('engine_code'))
+    sources = {source for rows in codes.values() for _, source, _ in rows}
+    if len(codes) > 1 or (explicit and explicit not in codes):
+        return [('Código divergente no catálogo por homologação', 'Confirma os dados no CoC ou fabricante.')], sources, True
+    entries = next(iter(codes.values()))
+    if explicit:
+        label = 'Código corroborado por homologação'
+    else:
+        label = 'Código possível por homologação'
+    details = ' / '.join(sorted({f'{value} · {source} · {published}' for value, source, published in entries}))
+    return [(label, details)], sources, False
+
+
+def consumption(document, today, number):
+    candidates = {}
+    for source, published, row in matches(document, today):
+        if row.get('cycle') not in ('NEDC', 'WLTP'):
             continue
-        published, index = loaded
-        for row in index.get(key, ()):
-            if row.get('cycle') not in ('NEDC', 'WLTP'):
-                continue
-            for field in ('fuel_consumption', 'consumption'):
-                value = number(row.get(field), 0.1, 100)
-                if value is not None:
-                    candidates.setdefault(field, []).append((value, row['cycle'], f'{source} · {published}'))
+        for field in ('fuel_consumption', 'consumption'):
+            value = number(row.get(field), 0.1, 100)
+            if value is not None:
+                candidates.setdefault(field, []).append((value, row['cycle'], f'{source} · {published}'))
     result = {}
-    for field, matches in candidates.items():
-        if len({(value, cycle) for value, cycle, _ in matches}) == 1:
-            value, cycle, _ = matches[0]
-            result[field] = value, cycle, ' / '.join(sorted({source for _, _, source in matches}))
+    for field, entries in candidates.items():
+        if len({(value, cycle) for value, cycle, _ in entries}) == 1:
+            value, cycle, _ = entries[0]
+            result[field] = value, cycle, ' / '.join(sorted({source for _, _, source in entries}))
     return result

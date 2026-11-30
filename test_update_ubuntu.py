@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent / 'deploy/update-ubuntu.sh'
+BUNDLE_SCRIPT = SCRIPT.with_name('install-bundle.sh')
 
 
 @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('flock'), 'Requer Linux com flock')
@@ -109,3 +110,19 @@ class UpdateUbuntu(unittest.TestCase):
         self.assertFalse((self.base / 'stopped').exists())
         with closing(sqlite3.connect(self.db)) as connection:
             self.assertEqual(connection.execute('SELECT version FROM fixture').fetchone(), (1,))
+
+    def test_local_bundle_uses_transactional_update(self):
+        (self.remote / 'deploy').mkdir()
+        shutil.copyfile(SCRIPT, self.remote / 'deploy/update-ubuntu.sh')
+        self.run_git('-C', str(self.remote), 'add', 'deploy')
+        self.run_git('-C', str(self.remote), 'commit', '-m', 'local release')
+        self.run_git('-C', str(self.remote), 'branch', 'codex/carbot-v8-2')
+        bundle = self.base / 'carbot-release.bundle'
+        self.run_git('-C', str(self.remote), 'bundle', 'create', str(bundle), 'codex/carbot-v8-2')
+        result = subprocess.run(
+            ['bash', str(BUNDLE_SCRIPT), str(bundle), str(self.root), 'carbot.service'],
+            env=self.env, capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'bot.py').read_text(), 'VERSION = 2\n')
+        self.assertTrue(list(self.base.glob('state/carbot/backups/update.*/carbot.sqlite')))

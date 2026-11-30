@@ -80,6 +80,11 @@ def render_pdf(identifier, report, dashboard=None, *, generated_on=None, photos=
     def clean(s):
         return escape(re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', ' ', str(s)))
     def para(text, style='body'):
+        text = str(text)
+        source = re.fullmatch(r'([^<>\n]{1,120}) · (https://[A-Za-z0-9.-]+(?:/[A-Za-z0-9_./?=&%+~-]*)?)', text)
+        if source:
+            label, url = source.groups()
+            return Paragraph(f'<link href="{escape(url)}" color="#087D70">{clean(label)}</link>', styles[style])
         return Paragraph(clean(text), styles[style])
     output = BytesIO()
     doc = SimpleDocTemplate(output, pagesize=A4, leftMargin=42, rightMargin=42, topMargin=62, bottomMargin=52,

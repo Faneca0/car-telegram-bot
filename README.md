@@ -1,4 +1,4 @@
-# CarBot V8.1
+# CarBot V8.2
 
 Bot privado de investigação automóvel. Introduz uma matrícula portuguesa ou VIN no Telegram. O dossiê indica que fontes responderam, as datas disponíveis e o grau de confirmação dos registos. Usa `/pdf` depois de gerar o dossiê para exportar a informação independente. Dados MyCarPlate ficam fora da exportação. O PDF apresenta gráficos próprios para leituras datadas de quilometragem. Os preços anunciados e declarados com datas distintas podem aparecer em gráficos separados quando não há valores incompatíveis na mesma data.
 
@@ -31,15 +31,46 @@ O ficheiro tem `schema_version: 1`, `source` (`ADEME` ou `IDAE`), `published_on`
 
 Os testes fiscais comparam resultados com cálculos independentes a partir dos escalões e regras publicados pela AT. Um caso de teste reutiliza os dados técnicos do exemplo de um diesel usado da UE, publicado no [manual de procedimentos da AT](https://info-aduaneiro.portaldasfinancas.gov.pt/pt/destaques/manuais/Documents/Manual_Procedimentos_Simplificado_ISV.pdf), com as tabelas de 2026. O [simulador oficial](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Cidadaos/Veiculos/Compra/Paginas/default.aspx) exige autenticação para obter simulações atuais.
 
+## Mecânica, manutenção e fiabilidade
+
+Ao analisar uma matrícula ou VIN, o bot cruza os documentos associados e os dados independentes com o índice SQLite em catalogues/mechanical.sqlite3. Uma variante possível exige confirmação pelo CoC ou fabricante. Contradições documentais suspendem a correspondência. Na ausência de histórico, o dossiê pede comprovativos e indica os limiares já atingidos. O SoH medido continua a exigir um relatório com VIN e data.
+
+Os PDFs de oficina podem incluir os campos técnicos habituais e rótulos explícitos para código de motor, geração, versão comercial, código e tipo de caixa e data de produção. Para registar um serviço, uma avaria ou um orçamento com os valores legíveis no documento, o fluxo de associação aceita estas linhas junto ao VIN ou matrícula.
+
+    Manutenção efetuada: oleo_motor | AAAA-MM-DD | QUILOMETRAGEM
+    Avaria documentada: dpf | AAAA-MM-DD
+    Orçamento oficina: distribuicao | AAAA-MM-DD | MONTANTE
+    Orçamento oficina: travoes | AAAA-MM-DD | MINIMO | MAXIMO
+
+As operações suportadas estão em buyer_checks.OPERATIONS. O bot pede confirmação antes de guardar. Um único orçamento recente pode aparecer como custo adicional na projeção V8.1. Quando há vários, a projeção pede a confirmação de sobreposições. As referências públicas de mão de obra são médias separadas por tipo de oficina. Custos concretos exigem um orçamento aplicável.
+
+A base inclui variantes técnicas das 20 marcas prioritárias. Os planos incluídos abrangem edições documentadas de Toyota Yaris, Mazda CX-5, Hyundai Kona e Tesla. O catálogo foi validado com 12 configurações de referência, incluindo dados ambíguos e incompatíveis. Para calcular a cobertura do índice, executa python mechanical_catalogue.py.
+
+O painel abre ligações para as primeiras fontes selecionadas. O PDF inclui as restantes referências aplicáveis. Nas sessões com dados protegidos, o PDF utiliza a evidência mecânica independente. CARBOT_MECHANICAL_OLLAMA=1 permite ao Ollama local ordenar os pontos já fundamentados, respeitando a opção de IA da sessão. Só são aceites índices que preservam todos os pontos. O texto factual em português provém do catálogo revisto e das regras do bot.
+
+### Cobertura das fontes
+
+| Fonte | Uso |
+| --- | --- |
+| ADEME | Extrato técnico francês incluído com licença aberta. A edição não contém códigos de motor ou TVV do CoC. |
+| IDAE | Leitor local por homologação e tipo/variante/versão. A redistribuição exige autorização. |
+| Fabricantes | Famílias, planos, campanhas e coberturas com fonte e âmbito. |
+| ADAC | Observações selecionadas da estatística alemã de assistências. |
+| TÜV | Coortes selecionadas do comunicado público. A base comercial completa exige acesso próprio. |
+| RappelConso | Mantém o catálogo francês existente e inclui uma referência técnica direta à recolha Kia EV6. |
+| NHTSA | Mantém o descodificador. Inclui uma campanha Ford limitada a exemplares de origem americana. |
+| DEKRA | Mantém a leitura de relatórios de inspeção apresentados e associados pelo utilizador. |
+| Safety Gate e KBA | Portais de confirmação pública. |
+
+A proveniência e atribuição constam da [documentação dos catálogos](catalogues/README.md).
+
 ## Atualização no Ubuntu
 
 Requer um checkout limpo do GitHub e uma unidade systemd ativa, com `WorkingDirectory` apontado para o checkout e `ExecStart` a executar diretamente o Python do venv indicado. Os caminhos abaixo são exemplos. Em instalações diferentes, confirma a unidade, o diretório e `CAR_DB_PATH` antes da atualização. O script aceita caminhos de venv e SQLite relativos ao checkout. Usa o Python do venv atual, desde que seja 3.10 ou mais recente e tenha suporte para criar venvs. Se necessário, define `CARBOT_PYTHON=/caminho/para/python3.12` na última linha, antes de `bash`. Para uma unidade de sistema, usa `CARBOT_SYSTEMD_SCOPE=system bash -s --` na última linha.
 
-```sh
-git -C "$HOME/car-telegram-bot" fetch origin codex/carbot-v8-1 &&
-git -C "$HOME/car-telegram-bot" show FETCH_HEAD:deploy/update-ubuntu.sh |
-  bash -s -- "$HOME/car-telegram-bot" carbot.service codex/carbot-v8-1 .venv car_reports.db
-```
+O pacote V8.2 contém o bundle Git completo e o instalador local. Extrai o ZIP e, nessa pasta, executa o seguinte comando com os caminhos da tua instalação. A revisão instalada deve ser antecessora da revisão do pacote.
+
+    bash install-bundle.sh carbot-v8.2.bundle "$HOME/car-telegram-bot" carbot.service .venv car_reports.db
 
 O script instala os pré-requisitos de sistema se faltarem, valida a revisão e as dependências num diretório separado e mantém o serviço anterior ativo até essa validação terminar. Guarda uma cópia privada da configuração e da base SQLite. Atualiza o catálogo público RappelConso, quando já existe na localização padrão junto à base de dados. Define `CARBOT_REFRESH_CATALOGUE=0` se o servidor estiver configurado para trabalhar sem atualizações externas do catálogo. Depois inicia o serviço com a nova versão e verifica o estado do systemd. Se esta fase falhar, restaura o código, o venv, a base e o catálogo. As cópias ficam em `${XDG_STATE_HOME:-$HOME/.local/state}/carbot/backups`. A verificação local do serviço não é um teste de ponta a ponta ao Telegram.
 

@@ -66,6 +66,20 @@ def battery_measurement(text, kind, identifier, evidence):
     return None
 
 
+def mechanical_mileage(analysis, profile):
+    if any(item.get('code') in ('SAME_DAY_CONFLICT', 'IDENTITY_CONFLICT')
+           for item in analysis.get('alerts', ())):
+        return None
+    rows = [(day(item.get('date') or item.get('event_date')), item['mileage'])
+            for item in analysis.get('timeline', ()) if type(item.get('mileage')) is int]
+    latest_day = max((stamp for stamp, _ in rows if stamp), default=None)
+    if latest_day:
+        values = {km for stamp, km in rows if stamp == latest_day}
+        return next(iter(values)) if len(values) == 1 else None
+    km = profile.get('km')
+    return km if type(km) is int and 0 <= km <= 1_000_000 else None
+
+
 def assessment(analysis, history, photos, provider=None, report=""):
     timeline = chronology(analysis, history, photos)
     rows = []
@@ -90,6 +104,9 @@ def assessment(analysis, history, photos, provider=None, report=""):
         risks.append('Quilometragens diferentes entre fontes na mesma data: ' + ', '.join(divergent[:3]) + '.')
     if history.get('identity_conflict'):
         risks.insert(0, 'Identificadores incompatíveis. Confirma a matrícula e o VIN no DUA.')
+    for title, items, _ in (history.get('mechanical') or {}).get('sections', ()):
+        if title == 'Identificação mecânica' and any('suspensa' in label for label, _ in items):
+            risks.append('A identificação mecânica precisa de confirmação antes de avaliar as despesas.')
     lots = (history.get('auction') or {}).get('lots', [])
     if any(lot.get('damage') for lot in lots):
         risks.append('Existe uma declaração de dano num lote. Pede o relatório e inspeciona as zonas indicadas.')

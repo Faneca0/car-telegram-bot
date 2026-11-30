@@ -18,7 +18,7 @@ def enabled():
     return os.getenv('LOCAL_AI_ENABLED', '1').lower() in {'1','true','yes'}
 
 
-def ask_local(prompt, data):
+def ask_local(prompt, data, *, read_timeout=120, total_timeout=300):
     if not enabled():
         raise AnalyzerError('IA local desativada pelo administrador.')
     if MODEL not in {'qwen2.5:7b', 'qwen2.5:3b', 'qwen2.5:1.5b'}:
@@ -36,13 +36,13 @@ def ask_local(prompt, data):
     try:
         with requests.Session() as session:
             session.trust_env=False
-            with session.post('http://127.0.0.1:11434/api/chat',json=payload,timeout=(3,120),allow_redirects=False,stream=True) as response:
+            with session.post('http://127.0.0.1:11434/api/chat',json=payload,timeout=(3, read_timeout),allow_redirects=False,stream=True) as response:
                 if response.status_code == 404:
                     raise AnalyzerError('Modelo local não encontrado. Confirma ollama list e OLLAMA_MODEL.')
                 if response.status_code != 200:
                     raise AnalyzerError(f'Ollama respondeu HTTP {response.status_code}. Consulta o estado do serviço.')
                 for line in response.iter_lines(chunk_size=512):
-                    if time.monotonic()-started > 300:
+                    if time.monotonic()-started > total_timeout:
                         raise AnalyzerError('Tempo total de geração excedido. Experimenta um modelo menor.')
                     if not line: continue
                     total+=len(line)
@@ -68,6 +68,13 @@ def ask_local(prompt, data):
         raise AnalyzerError('Ligação ao Ollama local falhou. Confirma se o serviço está ativo.') from None
     except (requests.RequestException, ValueError, KeyError, TypeError, AttributeError):
         raise AnalyzerError('Resposta inválida ou incompleta do Ollama.') from None
+
+
+def rank_mechanical_checks(prompt, data):
+    try:
+        return ask_local(prompt, data, read_timeout=5, total_timeout=10)
+    except AnalyzerError:
+        return '[]'
 
 
 def transcribe_and_summarize_text(raw_text, mode='documento/anúncio'):

@@ -29,7 +29,7 @@ from database import (
 )
 from connectors import run_all_connectors, estimate_market, ConnectorError
 from local_ai import (extract_vehicle_id_vision, ocr_image, enabled as local_ai_enabled,
-    generate_local_vehicle_brief, transcribe_and_summarize_text)
+    generate_local_vehicle_brief, transcribe_and_summarize_text, rank_mechanical_checks)
 from analyzer import (
     AnalyzerError, parse_pdf_detailed, analyze_detailed,
 )
@@ -39,6 +39,8 @@ import plate_lookup
 import history_sources as hs
 import portugal_costs
 import mechanical_pt
+import mechanical_report
+import sqlite3
 import vehicle_photos
 import listing_history
 import investigation_pt
@@ -628,8 +630,6 @@ async def _report(msg, context, kind, identifier, key):
                 report = await asyncio.to_thread(portugal_costs.enrich, report, vehicle, provider)
             except Exception as exc:
                 logger.warning("Custos PT indisponíveis: %s", type(exc).__name__)
-    if kind == "PLATE":
-        report = mechanical_pt.enrich(report, fields, provider)
     if not _session_active(context) or _active(context) != selected:
         return
     history=dict(history or {})
@@ -687,8 +687,34 @@ async def _report(msg, context, kind, identifier, key):
     context.user_data.pop("pdf_snapshot", None)
     if not _session_active(context) or _active(context) != selected:
         return
-    review = evidence_report.assessment(result, history, photos, provider, report)
-    history['purchase_review'] = review
+    if kind != 'UK':
+        independent = (decoded.get('specs') or {}) if decoded.get('status') == 'ok' else {}
+        if not independent and str((vehicle or {}).get('specs_source', '')).startswith('NHTSA vPIC'):
+            independent = vehicle
+        profile = (vehicle or {}).get(PROFILE) or {}
+        independent = independent or {k: profile[k] for k in ('make', 'model') if k in profile}
+        current_km = evidence_report.mechanical_mileage(result, profile)
+        blocked = history.get('identity_conflict') or any(
+            item.get('code') == 'IDENTITY_CONFLICT' for item in result.get('alerts', ()))
+        rank = rank_mechanical_checks if (local_ai_enabled()
+                and context.user_data.get('ai_opt_in', True) is True
+                and os.getenv('CARBOT_MECHANICAL_OLLAMA') == '1') else None
+        try:
+            history['mechanical'] = await asyncio.to_thread(
+                mechanical_report.build, history.get('document_specs', []), independent, stored,
+                mileage=current_km, measured=bool(history.get('battery_rows')), identity_conflict=blocked, rank=rank,
+            )
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            logger.warning('Catálogo mecânico indisponível: %s', type(exc).__name__)
+        if not _session_active(context) or _active(context) != selected:
+            return
+        mechanics = (history.get('mechanical') or {}).get('sections', ())
+        independent_findings = any(label in ('Correspondência suspensa', 'Família identificada',
+                                              'Problema documentado na família', 'Cobertura a confirmar')
+                                   for _, rows, _ in mechanics for label, _ in rows)
+        if kind == 'PLATE' and not blocked and not independent_findings:
+            report = mechanical_pt.enrich(report, fields, provider)
+    history['purchase_review'] = evidence_report.assessment(result, history, photos, provider, report)
     if kind != 'UK' and os.getenv('CARBOT_MARKET_CATALOGUE') and not history.get('identity_conflict'):
         market_vehicle, market_basis = evidence_report.market_input(vehicle or {}, result, history, profile_key=PROFILE)
         european_market = await asyncio.to_thread(eu_market.compare, market_vehicle)
@@ -702,6 +728,7 @@ async def _report(msg, context, kind, identifier, key):
             history['finance'] = await asyncio.to_thread(
                 finance_report.build, independent_docs, kind, declared_profile.get('price'),
                 (history.get('vin_web') or {}).get('records', ()), history.get('european_market') or {},
+                repair_quotes=(history.get('mechanical') or {}).get('quotes', ()),
             )
         except (ValueError, TypeError, OSError) as exc:
             logger.warning('Estimativa financeira indisponível: %s', type(exc).__name__)
@@ -721,7 +748,13 @@ async def _report(msg, context, kind, identifier, key):
                 return
             picture = io.BytesIO(png); picture.name = f"carbot_{i}.png"
             caption = f"CarBot · {identifier}" + (f" · {i}/{len(pages)}" if len(pages)>1 else "")
-            await msg.reply_photo(photo=picture, caption=caption, read_timeout=35, write_timeout=35)
+            links = (history.get('mechanical') or {}).get('links', ())
+            kwargs = {}
+            if i == 1 and links:
+                kwargs['reply_markup'] = InlineKeyboardMarkup([
+                    [InlineKeyboardButton(label[:48], url=url)] for label, url in links[:5]
+                ])
+            await msg.reply_photo(photo=picture, caption=caption, read_timeout=35, write_timeout=35, **kwargs)
         if _session_active(context) and _active(context) == selected:
             protected = (provider or {}).get('status') == 'ok'
             if protected:
@@ -1179,17 +1212,23 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         linked=(old or {}).get('independent_vin_v5')
         if linked and (doc_evidence.get('vin') not in (None,linked) or any(e.get('vin') not in (None,linked) for e in events)):
             await _reply(msg,'VIN do documento divergente do VIN já associado; documento não guardado.'); return
-    specs = document_specs.extract(result['full_text'], kind, identifier)
+    specs = document_specs.extract(result['full_text'], kind, identifier, include_conflicts=True)
     if specs:
         doc_evidence['specs'] = specs
         await _reply(msg, 'Campos técnicos encontrados no documento:\n' + '\n'.join(
             f'{document_specs.FIELDS[key][0]} · {value}' for key, value in specs.items()
         ))
+    mechanical_events = mechanical_report.evidence_from_document(
+        result['full_text'], document_specs.matches_identity(result['full_text'], kind, identifier),
+    )
+    if mechanical_events:
+        doc_evidence['mechanical_events'] = mechanical_events
+        await _reply(msg, f'{len(mechanical_events)} registos de oficina candidatos. Confirma datas, operações e valores no PDF.')
     measurement = evidence_report.battery_measurement(result['full_text'], kind, identifier, doc_evidence)
     if measurement:
         doc_evidence['battery_measurement'] = measurement
         await _reply(msg, f"SoH medido indicado no PDF: {measurement['percent']:g}% em {measurement['date']}. Confirma a medição no original antes de associar.")
-    if not specs and not measurement and not usable and not doc_evidence['mentions'] and not doc_evidence['vin']:
+    if not specs and not mechanical_events and not measurement and not usable and not doc_evidence['mentions'] and not doc_evidence['vin']:
         await _reply(msg, "Nenhuma leitura real com data utilizável ou menção documental com identidade coincidente foi encontrada. Não foram acrescentados registos.")
         return
     limit = 60 if foreign else 15
@@ -1332,6 +1371,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         for field, value in evidence.get('specs', {}).items():
             await _db(add_event, key, None, 'Ficha documental: ' + field, None,
                       pending['source'], value, reliability='baixa')
+        for event_type, when, details in evidence.get('mechanical_events', ()):
+            await _db(add_event, key, when, event_type, None, pending['source'], details, reliability='baixa')
         measurement = evidence.get('battery_measurement')
         if measurement:
             old, _ = await _db(get_vehicle_data, key)

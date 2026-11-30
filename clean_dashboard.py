@@ -322,6 +322,8 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         'Leituras documentais e valores de anúncios têm graus de confirmação diferentes.')
     european_market = history.get('european_market') or {}
     add('Comparáveis europeus · anúncios', european_market.get('rows', []), european_market.get('note', ''))
+    for title, rows, note in (history.get('mechanical') or {}).get('sections', ()):
+        add(title, rows, note)
     if history.get('purchase_review'):
         for title, rows, note in evidence_report.sections(history['purchase_review']):
             add(title, rows, note)
@@ -490,7 +492,7 @@ def compact_blocks(items):
     compact = []
     for block in items:
         title = block['title']
-        if title in ('Estado da investigação', 'Fontes da investigação'):
+        if title in ('Estado da investigação', 'Fontes da investigação', 'Fontes mecânicas'):
             continue
         rows = block['rows']
         if title == 'Ficha técnica':
@@ -518,7 +520,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'european_market', 'finance',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'european_market', 'finance', 'mechanical',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')
