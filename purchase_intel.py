@@ -26,7 +26,7 @@ def decode(vin):
 
 
 LABELS={'make':'Marca','model':'Modelo','year':'Ano-modelo','fuel':'Combustível','engine_code':'Código do motor','engine_size':'Cilindrada','power_kw':'Potência','power_hp':'Potência','transmission':'Caixa','drive_type':'Tração','doors':'Portas','vehicle_type':'Tipo de veículo','body_class':'Carroçaria','version':'Versão','series':'Série','seats':'Lotação','plant_country':'País de fabrico','cylinders':'Cilindros','transmission_speeds':'Relações de caixa'}
-LABELS.update({'wheelbase_mm': 'Distância entre eixos', 'gross_weight_class': 'Classe de peso bruto',
+LABELS.update({'abs': 'ABS', 'wheelbase_mm': 'Distância entre eixos', 'gross_weight_class': 'Classe de peso bruto',
                'electrification': 'Eletrificação', 'battery_type': 'Tecnologia da bateria',
                'battery_kwh': 'Capacidade declarada pela vPIC', 'charger_kw': 'Potência de carregamento declarada pela vPIC'})
 UNITS={'engine_size':' cm³','power_kw':' kW','power_hp':' hp',
@@ -79,6 +79,8 @@ def delete_observations(key):
         else: count=0
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='authorized_vehicle_facts'").fetchone():
             count+=c.execute('DELETE FROM authorized_vehicle_facts WHERE vehicle_key=?',(key,)).rowcount
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='public_query_snapshots'").fetchone():
+            count += c.execute('DELETE FROM public_query_snapshots WHERE vehicle_key=?', (key,)).rowcount
         count += c.execute("DELETE FROM events WHERE vin=? AND (event_type IN ('SoH documental', 'Manutenção documental', 'Orçamento documental', 'Avaria documental', 'Sinistro · documento associado') OR event_type LIKE 'Ficha documental: %')", (key,)).rowcount
         return count
 

@@ -303,6 +303,8 @@ def applicable(fact, data, families):
     if (fact['model'] and fact['model'] != data['model'] or fact['fuel'] and fact['fuel'] != data['fuel']
             or fact['family'] and fact['family'] not in families):
         return False
+    if fact['generation'] and data['generation'] and normalized(fact['generation']) != data['generation']:
+        return False
     if fact['market'] == 'US' and data['origin'] not in ('us', 'estados unidos'):
         return False
     lower, upper = stamp(fact['production_from']), stamp(fact['production_to'])

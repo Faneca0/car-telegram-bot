@@ -131,3 +131,11 @@ A leitura é conservadora e depende do formato do PDF. A cronologia indica a pro
 A consulta do proprietário autenticado usa automaticamente os conectores públicos ativos. A pesquisa portuguesa inclui anúncios individuais de automóveis e motos. Características, leituras e danos explicitamente declarados são associados pela matrícula e apresentados com o âmbito da fonte. Um VIN publicado só segue para as fontes de histórico quando a associação consta de dois portais distintos ou coincide localmente com o VIN do fornecedor. A pesquisa externa recebe apenas o candidato público. O bot agrupa publicações com texto igual ou muito semelhante ou com a mesma ligação de fotografia. A cronologia mantém observações divergentes ou com datas diferentes e liga cada leitura e dano ao anúncio original no Telegram e no PDF.
 
 A recolha por matrícula requer a configuração existente do modo gratuito da Tavily. A identificação por VIN usa as fontes já disponíveis, incluindo o descodificador público NHTSA vPIC. Registos oficiais e privados dependem do acesso concedido pela entidade. Os PDFs fornecidos pelo utilizador continuam opcionais.
+
+### Alterações entre consultas, motos e recolhas
+
+O painel e o PDF mostram novos anúncios identificáveis, mudanças de preço ou odómetro e diferenças nas fotografias públicas recolhidas. A primeira consulta cria a referência. Sem arquivo autorizado, a comparação vale durante a sessão autenticada. Com CARBOT_ARCHIVE_PUBLIC_FACTS ativo, os valores e as impressões digitais das fontes podem sobreviver ao reinício. A comparação guarda impressões digitais das fotografias, sem guardar os ficheiros. As consultas parciais ou indisponíveis conservam a referência anterior. O comando de apagamento dos registos pessoais também elimina a comparação guardada.
+
+Para motos, o bot apresenta versão, cilindrada, potência, ABS e transmissão quando declarados na fonte pública. A descodificação vPIC pode acrescentar o ABS, se indicado. As campanhas continuam a depender da cobertura dos catálogos.
+
+Nas recolhas RappelConso, o bot exclui incompatibilidades com datas explícitas de fabrico e com gerações explicitamente identificadas. Uma primeira matrícula anterior ao início do período pode excluir uma campanha. O ano-modelo e as datas de venda não substituem a data de fabrico. A aplicação ao VIN deve ser confirmada pelo fabricante.

@@ -59,7 +59,9 @@ def recall_summary(data):
         if not raw: continue
         category=next((label for label,pattern in rules if re.search(pattern,raw)), 'Outras campanhas')
         groups[category]=groups.get(category,0)+1
-    if not groups: return [],''
+    if not groups:
+        excluded = data.get('excluded', 0)
+        return ([('Âmbito documentado', f'{excluded} campanhas incompatíveis com os dados de fabrico.')] if excluded else []), ''
     total=data.get('total'); n=sum(groups.values())
     if type(total)!=int or total<n: total=n
     rows=[row('Por modelo',f'{total} campanhas possíveis')]
@@ -67,8 +69,16 @@ def recall_summary(data):
     ordered=sorted(groups.items(),key=lambda x:(-x[1],x[0]))
     for label,count in ordered[:5]: rows.append(row(label,f'{count} campanha'+('s' if count!=1 else '')))
     if len(ordered)>5: rows.append(row('Outras categorias',sum(v for _,v in ordered[5:])))
-    note='Aplicação ao VIN não confirmada.'
+    note='Aplicação ao VIN não confirmada. Consulta o fabricante.'
+    if data.get('excluded'):
+        note+=f" {data['excluded']} campanhas excluídas pelo período documentado."
+    if data.get('period_matches'):
+        note+=f" {data['period_matches']} com período de fabrico compatível."
     if total>n: note+=f' Categorias resumem {n} de {total} registos.'
+    for campaign in data.get('records', ()):
+        period = campaign.get('production_period')
+        if period and len(period) == 2 and len(rows) < 10:
+            rows.append((f"Campanha {campaign['id']}", 'Fabrico · ' + ' a '.join(date_label(stamp) for stamp in period)))
     if data.get('stale'): note+=' Catálogo desatualizado.'
     return rows,note
 
@@ -285,6 +295,8 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
     add('Anúncios e preços',lr,'Valores anunciados; não confirmam venda ou quilometragem real.',('km',sorted(set(points))) if len({d for d,k in points})>=2 and len(set(points))==len({d for d,k in points}) else None)
     if lr and len({d for d,p in prices})>=2 and len(set(prices))==len({d for d,p in prices}):
         out[-1]['price_chart']=('price',sorted(set(prices)))
+    add('Desde a última consulta', history.get('query_changes', ()),
+        'Alterações observadas em fontes públicas, com a cobertura disponível em cada consulta.')
     add('Ligações dos registos públicos', public_links(photos, history))
     personal=[]; pkm=[]; pprice=[]
     for e in history.get('personal_observations',[]):
@@ -559,12 +571,15 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'pt_claims', 'european_market', 'finance', 'mechanical',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'pt_claims', 'query_changes', 'european_market', 'finance', 'mechanical',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')
                                   if key in history['recalls']}
     independent['purchase_review'] = evidence_report.assessment(analysis, independent, photos)
     # Keep the recall status in coverage, without rendering model matches.
-    independent.pop('recalls', None)
+    if history.get('recalls_independent') and not history.get('identity_conflict'):
+        independent['recalls'] = history['recalls']
+    else:
+        independent.pop('recalls', None)
     return blocks({}, analysis, '', history=independent, photos=photos)

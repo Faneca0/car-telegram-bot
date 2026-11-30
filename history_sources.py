@@ -338,7 +338,24 @@ def phrase(needle,hay):
     return bool(a) and any(b[i:i+len(a)]==a for i in range(len(b)-len(a)+1))
 
 
-def recall_candidates(make,model):
+def production_window(scope):
+    text = ' '.join(words(scope))
+    found = re.findall(
+        r'\b(?:dates? de (?:production|fabrication)|periode de (?:production|fabrication)|'
+        r'fabriques? entre|produits? entre|fabricados entre) (?:du |de |entre )?'
+        r'(\d{1,2} \d{1,2} \d{4}|\d{4} \d{2} \d{2}) (?:au|et|a|e) '
+        r'(\d{1,2} \d{1,2} \d{4}|\d{4} \d{2} \d{2})\b', text)
+    if len(found) != 1:
+        return None
+    try:
+        start, end = (datetime.strptime(raw, '%Y %m %d' if len(raw.split()[0]) == 4 else '%d %m %Y').date()
+                      for raw in found[0])
+    except ValueError:
+        return None
+    return (start, end) if start <= end else None
+
+
+def recall_candidates(make, model, *, production_date=None, first_registration=None, generation=None):
     if not make or not model: return {'status':'no_identity'}
     try:
         path=catalogue_path()
@@ -347,13 +364,44 @@ def recall_candidates(make,model):
         if not stamp or not isinstance(data.get('records'),list): return {'status':'invalid_response'}
     except FileNotFoundError: return {'status':'not_configured'}
     except (OSError,ValueError): return {'status':'unavailable'}
-    found=[]; seen=set()
+    found=[]; seen=set(); excluded=period_matches=0
+    produced = day(production_date)
+    first = day(first_registration)
+    if produced and first and produced > first:
+        produced = first = None
     for row in data['records']:
         if not isinstance(row,dict) or not phrase(make,row.get('marque_produit','')) or not phrase(model,row.get('modeles_ou_references','')): continue
         number=clean(row.get('numero_fiche'),70)
         if not number or number in seen: continue
-        seen.add(number); found.append({'id':number,'date':day(row.get('date_publication')),'reason':clean(row.get('motif_rappel'),450),'risk':clean(row.get('risques_encourus'),160),'action':clean(row.get('conduites_a_tenir_par_le_consommateur'),300),'scope':clean(row.get('identification_produits'),220)})
-    return {'status':'ok','records':found[:20],'total':len(found),'consulted':stamp,'stale':(date.today()-date.fromisoformat(stamp)).days>7}
+        seen.add(number)
+        scope = row.get('identification_produits') or ''
+        window = production_window(scope)
+        if not window:
+            model_lines = str(row.get('modeles_ou_references') or '').splitlines()
+            options = {window for line in model_lines if phrase(model, line)
+                       and (window := production_window(line))}
+            window = next(iter(options)) if len(options) == 1 else None
+        named_generation = re.fullmatch(r'[^\n]{0,150}\bg[ée]n[ée]ration\s*[:=]\s*([A-Za-z0-9-]{1,12})\s*',
+                                       str(row.get('modeles_ou_references', '')), re.I)
+        if named_generation and generation and not phrase(generation, named_generation[1]):
+            excluded += 1
+            continue
+        if window:
+            start, end = (value.isoformat() for value in window)
+            if (produced and not start <= produced <= end) or (first and first < start):
+                excluded += 1
+                continue
+            if produced:
+                period_matches += 1
+        item = {'id':number,'date':day(row.get('date_publication')),
+                'reason':clean(row.get('motif_rappel'),450),'risk':clean(row.get('risques_encourus'),160),
+                'action':clean(row.get('conduites_a_tenir_par_le_consommateur'),300),'scope':clean(scope,220)}
+        if window:
+            item['production_period'] = (start, end)
+        found.append(item)
+    return {'status':'ok','records':found[:20],'total':len(found),'consulted':stamp,
+            'excluded':excluded,'period_matches':period_matches,
+            'stale':(date.today()-date.fromisoformat(stamp)).days>7}
 
 
 def independent_vin(kind, identifier, vehicle, events, provider=None):

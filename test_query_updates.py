@@ -1,0 +1,68 @@
+from datetime import date
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import clean_dashboard
+import database
+import history_sources
+import investigation_pt
+import query_changes
+
+
+class QueryUpdates(TestCase):
+    def test_persistent_baseline_and_failed_query(self):
+        with TemporaryDirectory() as directory, patch.object(database, 'DB_NAME', str(Path(directory) / 'test.db')):
+            database.init_db()
+            database.upsert_vehicle('key', {})
+            photo = {'status': 'ok', 'photos': [{'data': b'first'}], 'listings': [
+                dict(sources=[('OLX', 'https://olx.pt/d/anuncio/moto1')], price=5000, km=21000, date='2025-01-01')
+            ]}
+            self.assertEqual(query_changes.checkpoint('key', query_changes.snapshot(photo, {})), [])
+            self.assertEqual(query_changes.checkpoint('key', query_changes.snapshot({'status': 'partial'}, {})), [])
+            photo['listings'][0].update(price=4900, km=23000)
+            photo['listings'][0]['sources'].append(('Standvirtual', 'https://standvirtual.com/motos/anuncio/moto1'))
+            photo['photos'].append({'data': b'second'})
+            current = query_changes.snapshot(photo, {})
+            changes = dict(query_changes.checkpoint('key', current))
+            self.assertIn('5 000 → 4 900 €', changes['Preço anunciado alterado'])
+            self.assertIn('21 000 → 23 000 km', changes['Nova leitura anunciada'])
+            self.assertEqual(changes['Fotografias públicas novas'], '1')
+            self.assertEqual(query_changes.checkpoint('key', current), [])
+            blocks = clean_dashboard.independent_pdf_blocks({}, {'query_changes': list(changes.items())}, {})
+            self.assertTrue(any(block['title'] == 'Desde a última consulta' for block in blocks))
+
+    def test_motorcycle_features_remain_advertised(self):
+        entry = {'url': 'https://standvirtual.com/motos/anuncio/pcx',
+                 'content': 'Matrícula: AB-12-CD\nTipo de veículo: Moto\nVersão: PCX 125 ABS\n'
+                            'ABS: De série\nCilindrada: 125 cc\nPotência: 9 kW\nCaixa: Automática'}
+        evidence = investigation_pt.extract([{'results': [entry]}], 'AB-12-CD')
+        self.assertEqual(evidence['abs'], ['De série'])
+        self.assertEqual(evidence['version'], ['PCX 125 ABS'])
+        self.assertEqual(evidence['transmission'], ['Automática'])
+        self.assertEqual(evidence['power_kw'], [9])
+
+    def test_recalls_use_explicit_build_windows_and_generation(self):
+        rows = [
+            dict(numero_fiche='1', marque_produit='Honda', modeles_ou_references='PCX',
+                 motif_rappel='Frein arrière', identification_produits='Dates de production : du 01/02/2021 au 28/02/2021'),
+            dict(numero_fiche='2', marque_produit='Honda', modeles_ou_references='PCX',
+                 motif_rappel='Frein arrière', identification_produits='Période de fabrication : 2023-01-01 au 2023-09-01'),
+            dict(numero_fiche='3', marque_produit='Honda', modeles_ou_references='PCX génération: KF',
+                 motif_rappel='Frein arrière', identification_produits='Vente du 1/1/2025 au 1/7/2025'),
+            dict(numero_fiche='4', marque_produit='Honda', modeles_ou_references='PCX',
+                 motif_rappel='Frein arrière', identification_produits='Vente du 1/1/2025 au 1/7/2025'),
+        ]
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / 'recalls.json'
+            file.write_text(json.dumps({'downloaded': date.today().isoformat(), 'records': rows}))
+            with patch.object(history_sources, 'catalogue_path', return_value=file):
+                actual = history_sources.recall_candidates('Honda','PCX',production_date='2021-02-06',generation='JK')
+                self.assertEqual([row['id'] for row in actual['records']], ['1','4'])
+                self.assertEqual(actual['period_matches'], 1)
+                self.assertEqual(actual['excluded'], 2)
+                registration = history_sources.recall_candidates('Honda','PCX',first_registration='2022-01-01')
+                self.assertEqual([row['id'] for row in registration['records']], ['1','3','4'])
+                self.assertEqual(registration['period_matches'], 0)

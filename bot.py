@@ -41,6 +41,7 @@ import portugal_costs
 import mechanical_pt
 import mechanical_report
 import portugal_history
+import query_changes
 import sqlite3
 import vehicle_photos
 import listing_history
@@ -114,7 +115,7 @@ async def _authorized(update):
 def _lock_session(context):
     # Mantém os históricos persistentes e o limite de tentativas de login.
     for key in ("auth_last_activity", "auth_wait_until", "active_vehicle",
-                "extra_context", "pending", "ai_opt_in", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
+                "extra_context", "pending", "ai_opt_in", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "public_query_baselines", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
         context.user_data.pop(key, None)
 
 
@@ -611,6 +612,20 @@ async def _report(msg, context, kind, identifier, key):
         context.user_data['history_session']=(cache_key,time.monotonic(),history)
         logger.info('Histórico: identidade=%s estados=%s', 'divergente' if conflict else ('independente' if vin else 'sem VIN independente'), {k:v.get('status') for k,v in history.items() if isinstance(v,dict)})
         history=dict(history, documents=hs.document_lines(events))
+        if owner and not conflict:
+            public_snapshot = query_changes.snapshot(photos, history)
+            try:
+                if purchase_intel.flag('CARBOT_ARCHIVE_PUBLIC_FACTS'):
+                    history['query_changes'] = await _db(query_changes.checkpoint, key, public_snapshot)
+                elif public_snapshot:
+                    baselines = context.user_data.setdefault('public_query_baselines', {})
+                    previous = baselines.pop(key, {})
+                    history['query_changes'] = query_changes.comparison(previous, public_snapshot)
+                    baselines[key] = {**previous, **public_snapshot}
+                    while len(baselines) > 12:
+                        baselines.pop(next(iter(baselines)))
+            except (ValueError, sqlite3.Error) as exc:
+                logger.warning('Comparação pública indisponível: %s', type(exc).__name__)
         if owner and vin and not conflict:
             try:
                 history['archived_facts']=await _db(purchase_intel.archive_facts,key,vin,photos,history)
@@ -641,6 +656,30 @@ async def _report(msg, context, kind, identifier, key):
         history['pt_claims'] = sorted({day for e in stored if e.get('event_type') == portugal_history.CLAIM
                                       and (day := _event_date(e))}, reverse=True)
         declared_profile = (vehicle or {}).get(PROFILE) or {}
+    if kind != 'UK' and not history.get('identity_conflict'):
+        documentary = dict(history.get('document_specs', ()))
+        lookup = {field: documentary.get(document_specs.FIELDS[field][0])
+                  for field in ('make', 'model', 'generation', 'production_date', 'first_registration')}
+        decoded_specs = (history.get('vpic') or {}).get('specs') or {}
+        if not decoded_specs and str((vehicle or {}).get('specs_source', '')).startswith('NHTSA vPIC'):
+            decoded_specs = vehicle
+        # Contradictory makes or models prevent a new independent recall match.
+        public_specs = photos.get('technical_evidence') or {}
+        incompatible = any(
+            len({investigation_pt.norm(value) for value in (
+                lookup[field], decoded_specs.get(field), *(public_specs.get(field) or ())) if value}) > 1
+            for field in ('make', 'model')
+        )
+        for field in ('make', 'model'):
+            advertised = public_specs.get(field) or ()
+            if not lookup[field]:
+                lookup[field] = decoded_specs.get(field) or (advertised[0] if len(advertised) == 1 else None)
+        if not incompatible and lookup['make'] and lookup['model'] and not any(
+                value == document_specs.CONFLICT for value in lookup.values()):
+            history['recalls'] = await asyncio.to_thread(hs.recall_candidates, **lookup)
+            history['recalls_independent'] = True
+        if not _session_active(context) or _active(context) != selected:
+            return
     if not history.get('identity_conflict'):
         for event in stored if kind != 'UK' else []:
             if event.get('event_type') == 'SoH documental':
@@ -850,7 +889,7 @@ async def invite_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def new_cmd(update, context):
     if await _allowed(update, context):
-        for key in ("active_vehicle", "extra_context", "pending", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
+        for key in ("active_vehicle", "extra_context", "pending", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "public_query_baselines", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
             context.user_data.pop(key, None)
         await _reply(update.message, "Seleção e notas limpas. O histórico persistente não foi eliminado. Envia outro VIN ou matrícula.")
 
@@ -1004,6 +1043,7 @@ async def delete_observations_cmd(update,context):
     if not selected or context.args!=['CONFIRMAR']:
         await _reply(update.effective_message,'Para apagar as observações pessoais e o arquivo adicional do veículo selecionado: /apagarregistos CONFIRMAR'); return
     count=await _db(purchase_intel.delete_observations,selected[2])
+    context.user_data.get('public_query_baselines', {}).pop(selected[2], None)
     context.user_data.pop('pdf_snapshot', None)
     await _reply(update.effective_message,f'{count} registos pessoais, dados técnicos documentais e elementos do arquivo adicional apagados.')
 
