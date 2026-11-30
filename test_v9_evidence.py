@@ -154,3 +154,20 @@ class V9ExpandedReportsTests(TestCase):
         self.assertIn('Países indicados em etapas diferentes', rows)
         history['identity_conflict'] = True
         self.assertEqual(evidence_report.assessment({}, history, photos)['provenance_checks'], [])
+
+    def test_accident_history_links_only_later_independent_vin_listing(self):
+        import evidence_report
+        history = {'auction': {'status': 'ok', 'lots': [
+            {'date': '2024-01-01', 'damage': 'Flood', 'platform': 'Copart'},
+        ]}, 'vin_web': {'status': 'ok', 'records': [
+            {'date': '2023-12-01', 'category': 'Anúncio', 'url': 'https://www.mobile.de/car/old'},
+            {'date': '2024-01-04', 'category': 'Anúncio', 'url': 'https://www.mobile.de/car/new',
+             'km': 37000, 'price_eur': 6000},
+        ]}}
+        rows = dict(evidence_report.assessment({}, history, {})['accident_history'])
+        self.assertIn('Flood', rows['Dano declarado · arquivo de leilão'])
+        self.assertIn('3 dias', rows['Reaparecimento em anúncio por VIN'])
+        self.assertIn('37 000 km anunciados', rows['Reaparecimento em anúncio por VIN'])
+        self.assertIn('Reparação por esclarecer', rows)
+        history['identity_conflict'] = True
+        self.assertEqual(evidence_report.assessment({}, history, {})['accident_history'], [])

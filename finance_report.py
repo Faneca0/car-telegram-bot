@@ -227,6 +227,14 @@ def build(document_rows, kind, price, listings, market, *, today=None, repair_qu
     acquisition = import_total if importing or import_rows else number(price, 1, 10_000_000)
     if not import_rows:
         import_rows = [('Orçamento por apurar', 'Indica a origem UE, o preço pedido, transporte, legalização e IVA adicional aplicável.')]
+    initial = []
+    if acquisition is not None and len(repair_quotes) == 1:
+        low, high = repair_quotes[0]
+        total = money(acquisition + low)
+        if low != high:
+            total += '–' + money(acquisition + high)
+        initial = [('Aquisição estimada', money(acquisition)),
+                   ('Subtotal com a intervenção orçamentada', total)]
     return {
         'iuc': (f'IUC · {today.year}', iuc_rows, ASSUMPTIONS),
         'isv': (f'ISV · {admission.year}', isv_rows, ASSUMPTIONS +
@@ -235,5 +243,7 @@ def build(document_rows, kind, price, listings, market, *, today=None, repair_qu
                        f'Introdução no consumo usada no cenário: {admission:%d/%m/%Y}. '
                        'IVA e restantes despesas exigem montantes explícitos, incluindo zero se aplicável.'),
         'energia': ('Combustível e carregamento', energy_rows, 'Consumo homologado. Perdas e taxas fixas excluídas.'),
+        'custo_inicial': ('Compra com intervenção orçamentada', initial,
+                          'Cenário com um orçamento associado. A urgência e os restantes custos exigem confirmação.'),
         'propriedade': ('Custos de propriedade · projeção', project(acquisition, iuc, annual, doc, repair_quotes), PROJECTION),
     }

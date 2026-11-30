@@ -183,6 +183,67 @@ def provenance_checks(history, photos):
     return rows
 
 
+def accident_history(history, photos):
+    import vin_international
+
+    events = []
+    anchors = set()
+    for value in history.get('pt_claims', ()):
+        if (stamp := day(value)):
+            anchors.add(stamp)
+            events.append((stamp, 'Sinistro · documento associado',
+                           'Data indicada em declaração de seguro ou peritagem. Confirma o original.'))
+    auction = history.get('auction') or {}
+    if auction.get('status') == 'ok':
+        for lot in auction.get('lots', ()):
+            if not any(lot.get(key) for key in ('damage', 'secondary', 'loss')):
+                continue
+            stamp = day(lot.get('date'))
+            if stamp:
+                anchors.add(stamp)
+            detail = ' · '.join(filter(None, (clean(lot.get('platform'), 30),
+                clean(lot.get('location'), 100), clean(lot.get('damage'), 80),
+                clean(lot.get('secondary'), 80),
+                f"Perda declarada: {clean(lot['loss'], 80)}" if lot.get('loss') else '',
+                f"{lot['km']:,} km".replace(',', ' ') if type(lot.get('km')) is int else '')))
+            events.append((stamp or '', 'Dano declarado · arquivo de leilão', detail))
+    web = history.get('vin_web') or {}
+    advertisements = []
+    if web.get('status') in ('ok', 'partial'):
+        for record in web.get('records', ()):
+            url = record.get('url')
+            kind = vin_international.category(url)
+            stamp = day(record.get('date'))
+            if kind == record.get('category') == 'Leilão' and record.get('damage'):
+                if stamp:
+                    anchors.add(stamp)
+                events.append((stamp or '', 'Dano declarado · leilão público por VIN',
+                               f"{clean(record['damage'], 80)} · {url}"))
+            elif stamp and kind == record.get('category') == 'Anúncio':
+                advertisements.append((stamp, record))
+    if photos.get('status') in ('ok', 'partial'):
+        for item in photos.get('listings', ()):
+            if item.get('damage'):
+                events.append((day(item.get('date')) or '', 'Dano declarado · anúncio por matrícula',
+                               f"{clean(item.get('source'), 60)} · {clean(item['damage'], 80)}"))
+    rows = [(label, ' · '.join(filter(None, (stamp, detail))))
+            for stamp, label, detail in sorted(set(events), reverse=True)[:8]]
+    later = [item for item in advertisements if any(anchor < item[0] for anchor in anchors)]
+    if later:
+        stamp, record = min(later, key=lambda item: (item[0], item[1]['url']))
+        prior = max(anchor for anchor in anchors if anchor < stamp)
+        elapsed = (date.fromisoformat(stamp) - date.fromisoformat(prior)).days
+        amounts = []
+        for field, unit in (('km', 'km anunciados'), ('price_eur', '€ pedidos')):
+            if type(record.get(field)) is int:
+                amounts.append(f'{record[field]:,} {unit}'.replace(',', ' '))
+        rows.append(('Reaparecimento em anúncio por VIN',
+                     ' · '.join([f'{stamp} · {elapsed} dias após o registo de {prior}', *amounts, record['url']])))
+        rows.append(('Reparação por esclarecer',
+                     'Pedir peritagem, faturas e fotografias da reparação, e confirmar o estado numa inspeção independente.'))
+    return rows
+
+
 def assessment(analysis, history, photos, provider=None, report=""):
     timeline = chronology(analysis, history, photos)
     rows = []
@@ -286,6 +347,7 @@ def assessment(analysis, history, photos, provider=None, report=""):
         'timeline': rows, 'risks': risks, 'strengths': strengths, 'sources': scope,
         'motorcycle_checks': motorcycle_checks,
         'provenance_checks': [] if identity_conflict else provenance_checks(history, photos),
+        'accident_history': [] if identity_conflict else accident_history(history, photos),
         'damage_checks': [] if identity_conflict else damage_checks(history, photos),
         'evidence_levels': [] if identity_conflict else evidence_levels(analysis, history, photos),
         'recommendation': recommendation, 'price': price,
@@ -306,6 +368,8 @@ def sections(review):
     return [
         ('Cronologia consolidada', review['timeline'], ''),
         ('Avaliação de compra', purchase, review['limitations']),
+        ('Histórico de acidentes e danos', review.get('accident_history', []),
+         'As datas de anúncios e lotes são datas de publicação ou leilão. Uma nova publicação não comprova reparação.'),
         ('Verificações dirigidas · danos declarados', review.get('damage_checks', []),
          'As declarações pedem confirmação documental e inspeção. Podem referir o mesmo acontecimento.'),
         ('Avaliação de compra · motociclo', review.get('motorcycle_checks', []), 'Verificações gerais a confirmar no veículo.'),
