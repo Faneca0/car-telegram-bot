@@ -44,9 +44,24 @@ elif ! git -C "$root" merge-base --is-ancestor "$old" "$release"; then
     git -C "$root" worktree add --detach "$stage/source" "$old"
     if ! git -C "$stage/source" -c user.name=CarBot -c user.email=carbot@localhost \
         merge --no-ff --no-edit "$release"; then
-        echo 'A integração isolada encontrou conflitos. O checkout e o serviço em execução foram preservados.' >&2
-        git -C "$stage/source" diff --name-only --diff-filter=U >&2
-        exit 1
+        merge_dir=$stage/source
+        conflicts=$(git -C "$merge_dir" diff --name-only --diff-filter=U)
+        # Resolve only the exact file versions reviewed in the V8.2 server reconciliation.
+        if [[ $conflicts == $'clean_dashboard.py\ninvestigation_pt.py' ]] &&
+           [[ $(git -C "$merge_dir" rev-parse :1:clean_dashboard.py :2:clean_dashboard.py :3:clean_dashboard.py) == \
+              $'b9398ecaa017cba5cd4c02c8c475770ae3809fce\n1c4a07a04170de24457f7d96bc17c20747e7af00\n91d6c39d77b21279e8bb4783e86421a9ba80e1b8' ]] &&
+           [[ $(git -C "$merge_dir" rev-parse :1:investigation_pt.py :2:investigation_pt.py :3:investigation_pt.py) == \
+              $'2526c1235daf7cc87d5bcc5316f68e83db908ac8\ndd4b28fd8e4d3857a86ed441ff597658ebf5efc7\n8cd8123b287d8a94fce1abc59f5e72d85c639a91' ]]; then
+            git -C "$merge_dir" checkout --theirs -- clean_dashboard.py investigation_pt.py
+            git -C "$merge_dir" add -- clean_dashboard.py investigation_pt.py
+            git -C "$merge_dir" diff --cached --check
+            git -C "$merge_dir" -c user.name=CarBot -c user.email=carbot@localhost \
+                commit -m 'Integrar CarBot V9 com correções locais revistas'
+        else
+            echo 'A integração isolada encontrou conflitos. O checkout e o serviço em execução foram preservados.' >&2
+            printf '%s\n' "$conflicts" >&2
+            exit 1
+        fi
     fi
     target=$(git -C "$stage/source" rev-parse HEAD)
 fi
