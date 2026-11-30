@@ -622,8 +622,7 @@ async def _report(msg, context, kind, identifier, key):
                 elif public_snapshot:
                     baselines = context.user_data.setdefault('public_query_baselines', {})
                     previous = baselines.pop(key, {})
-                    history['query_changes'] = query_changes.comparison(previous, public_snapshot)
-                    baselines[key] = {**previous, **public_snapshot}
+                    history['query_changes'], baselines[key] = query_changes.advance(previous, public_snapshot)
                     while len(baselines) > 12:
                         baselines.pop(next(iter(baselines)))
             except (ValueError, sqlite3.Error) as exc:

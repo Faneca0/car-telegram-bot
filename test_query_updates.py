@@ -34,6 +34,23 @@ class QueryUpdates(TestCase):
             blocks = clean_dashboard.independent_pdf_blocks({}, {'query_changes': list(changes.items())}, {})
             self.assertTrue(any(block['title'] == 'Desde a última consulta' for block in blocks))
 
+    def test_same_ad_retains_observed_span_across_successive_queries(self):
+        def capture(stamp, price, km, status='ok'):
+            return query_changes.snapshot({'status': status, 'consulted': stamp, 'listings': [
+                {'sources': [('OLX', 'https://olx.pt/d/anuncio/moto1')], 'price': price,
+                 'km': km, 'date': '2024-06-01', 'source': 'OLX'},
+            ]}, {})
+
+        _, first = query_changes.advance({}, capture('2024-07-01', 5000, 25000))
+        self.assertEqual(query_changes.advance(first, capture('2024-07-11', 4000, 10000, 'partial')), ([], first))
+        _, second = query_changes.advance(first, capture('2024-08-01', 5000, 25000))
+        rows, _ = query_changes.advance(second, capture('2024-09-01', 4500, 21000))
+        findings = dict(rows)
+        self.assertIn('62 dias entre observações', findings['Anúncio reencontrado'])
+        self.assertIn('-10,0%', findings['Preço anunciado alterado'])
+        self.assertIn('25 000 → 21 000 km', findings['Odómetro anunciado desceu'])
+        self.assertEqual(query_changes.advance(second, capture('2024-08-01', 5000, 25000))[0], [])
+
     def test_motorcycle_features_remain_advertised(self):
         entry = {'url': 'https://standvirtual.com/motos/anuncio/pcx',
                  'content': 'Matrícula: AB-12-CD\nTipo de veículo: Moto\nVersão: PCX 125 ABS\n'
