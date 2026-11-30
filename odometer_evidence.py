@@ -107,8 +107,7 @@ def _detail(day, km, sources):
 
 def reconcile(analysis, history, photos, *, today=None, include_latest=False):
     """Return compact evidence rows for the dossier, without assigning a risk score."""
-    if history.get('identity_conflict') or any(alert.get('code') == 'IDENTITY_CONFLICT'
-                                               for alert in analysis.get('alerts', ())):
+    if _identity_conflict(analysis, history):
         return []
     today = today or date.today()
     documents = _documentary_readings(analysis, history, today)
@@ -169,3 +168,42 @@ def _readings_detail(day, readings):
     if len(visible) < len(ordered):
         details.append(f'{len(ordered) - len(visible)} valores adicionais')
     return ' / '.join(details)
+
+
+
+def _identity_conflict(analysis, history):
+    return history.get('identity_conflict') or any(
+        alert.get('code') == 'IDENTITY_CONFLICT' for alert in analysis.get('alerts', ())
+    )
+
+
+def usage(analysis, history, *, today=None):
+    if _identity_conflict(analysis, history):
+        return []
+    documents = _documentary_readings(analysis, history, today or date.today())
+    points = [(stamp, next(iter(readings))) for stamp, readings in sorted(documents.items())
+              if len(readings) == 1]
+    if not points:
+        return []
+    peak_date, peak = max(points, key=lambda point: (point[1], point[0]))
+    rows = [('Maior leitura documental sem divergência na data',
+             _detail(peak_date, peak, documents[peak_date][peak]))]
+    if len(points) < 2:
+        return rows
+    start, first = points[-2]
+    end, last = points[-1]
+    if any(start < stamp <= end and len(readings) > 1 for stamp, readings in documents.items()):
+        return rows
+    elapsed = (end - start).days
+    delta = last - first
+    window = f'{start:%d/%m/%Y} a {end:%d/%m/%Y} · {elapsed} dias'
+    if delta < 0:
+        rows.append(('Descida entre leituras documentais',
+                     f'{abs(delta):,} km · {window}'.replace(',', ' ')))
+    else:
+        rows.append(('Distância entre as últimas leituras comparáveis',
+                     f'{delta:,} km · {window}'.replace(',', ' ')))
+        if elapsed >= 180:
+            rows.append(('Média anualizada no intervalo',
+                         f'{round(delta * 365.2425 / elapsed):,} km/ano · {window}'.replace(',', ' ')))
+    return rows

@@ -370,6 +370,10 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
     add('Sinistros · documentos associados', [(stamp, 'Data indicada no comprovativo de seguro ou peritagem.')
                                               for stamp in history.get('pt_claims', ())],
         'Confirma o original e os períodos cobertos pela seguradora.')
+    if not history.get('identity_conflict'):
+        add('Consultas oficiais assistidas',
+            [(detail, f'{label} · {url}') for label, url, detail in history.get('assisted_checks', ())],
+            'A consulta é efetuada no portal. As ligações não enviam a matrícula ou VIN.')
     add('Inspeções documentais', history.get('document_inspections', []),
         'Resultados declarados nos relatórios associados. Confirma a validade no original.')
     if history.get('battery_rows'):
@@ -379,6 +383,8 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         join('Valores mais recentes entre os registos encontrados. Confirma os documentos no original.',
              'Os valores anunciados são declarações públicas.',
              'Pesquisa pública parcial.' if public_search_partial else ''))
+    add('Utilização observada · odómetro', odometer_evidence.usage(analysis, history),
+        'A média anualizada descreve apenas o intervalo indicado. A maior leitura histórica não estima a quilometragem atual.')
     european_market = history.get('european_market') or {}
     add('Comparáveis europeus · anúncios', european_market.get('rows', []), european_market.get('note', ''))
     for title, rows, note in (history.get('mechanical') or {}).get('sections', ()):
@@ -579,7 +585,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'pt_claims', 'query_changes', 'charging_profile', 'charging_reference', 'charging_links', 'european_market', 'finance', 'mechanical',
+        'document_specs', 'assisted_checks', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'pt_claims', 'query_changes', 'charging_profile', 'charging_reference', 'charging_links', 'european_market', 'finance', 'mechanical',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')

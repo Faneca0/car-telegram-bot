@@ -48,6 +48,7 @@ import vehicle_photos
 import listing_history
 import investigation_pt
 import purchase_intel
+import assisted_history
 import clean_dashboard
 import evidence_report
 import research_metrics
@@ -657,6 +658,8 @@ async def _report(msg, context, kind, identifier, key):
         history['pt_claims'] = sorted({day for e in stored if e.get('event_type') == portugal_history.CLAIM
                                       and (day := _event_date(e))}, reverse=True)
         declared_profile = (vehicle or {}).get(PROFILE) or {}
+    if owner and not history.get('identity_conflict'):
+        history['assisted_checks'] = assisted_history.checks(kind, history.get('document_specs', ()))
     if kind != 'UK' and not history.get('identity_conflict'):
         documentary = dict(history.get('document_specs', ()))
         lookup = {field: documentary.get(document_specs.FIELDS[field][0])
@@ -816,10 +819,10 @@ async def _report(msg, context, kind, identifier, key):
             caption = f"CarBot · {identifier}" + (f" · {i}/{len(pages)}" if len(pages)>1 else "")
             links = clean_dashboard.public_links(photos, history) if i == 1 else []
             links.extend(history.get('charging_links', ()))
+            links.extend((label, url) for label, url, _ in history.get('assisted_checks', ()))
             links.extend((history.get('mechanical') or {}).get('links', ())[:5])
             if kind == 'PLATE' and not history.get('identity_conflict'):
-                links.extend((('Relatório de inspeções · IMT', portugal_history.IMT),
-                              ('Identificar seguradora · ASF', portugal_history.ASF),
+                links.extend((('Identificar seguradora · ASF', portugal_history.ASF),
                               ('Documentos do veículo · DUA', portugal_history.DUA)))
             kwargs = {}
             if i == 1 and links:

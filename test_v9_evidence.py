@@ -1,0 +1,86 @@
+from datetime import date
+from unittest import TestCase
+
+import assisted_history
+import clean_dashboard
+import odometer_evidence
+import mechanical_catalogue
+from contextlib import closing
+import pdf_report
+
+
+def reading(day, km):
+    return {'date': day, 'mileage': km, 'source': 'Car-Pass', 'method': 'pdf_text',
+            'identity_matched': True}
+
+
+class V9EvidenceTests(TestCase):
+    def test_usage_keeps_evidence_boundaries(self):
+        points = [reading('2023-01-01', 100000), reading('2024-01-01', 120000)]
+        analysis = {'odometer_evidence': points}
+        amounts = dict(odometer_evidence.usage(analysis, {}, today=date(2026, 11, 30)))
+        self.assertIn('20 013 km/ano', amounts['Média anualizada no intervalo'])
+        points.append(reading('2024-01-01', 130000))
+        amounts = dict(odometer_evidence.usage(analysis, {}, today=date(2026, 11, 30)))
+        self.assertNotIn('Média anualizada no intervalo', amounts)
+        self.assertNotIn('130 000', str(amounts))
+        self.assertEqual(odometer_evidence.usage(analysis, {'identity_conflict': True}), [])
+
+    def test_official_links_match_independent_origins_and_export(self):
+        checks = assisted_history.checks('PLATE', [('País de proveniência', 'França')])
+        self.assertEqual(len(checks), 4)
+        self.assertEqual(assisted_history.checks('VIN', []), [])
+        blocks = clean_dashboard.independent_pdf_blocks({}, {'assisted_checks': checks}, {})
+        prepared = pdf_report.blocks_text(blocks)
+        self.assertIn('Matrículas canceladas', prepared)
+        self.assertIn('HistoVec', prepared)
+        self.assertNotIn('Itália', prepared)
+
+
+    def test_real_ademe_archive_reference(self):
+        with closing(mechanical_catalogue.connect()) as db:
+            rows = mechanical_catalogue.archive_matches(db, 'alfa romeo', '159', '939AXN1B52C')
+            self.assertTrue(any(row['kw'] == 147 and row['cnit'] == 'M10ALFVP000G340' for row in rows))
+            self.assertEqual(mechanical_catalogue.archive_matches(db, 'alfa romeo', 'giulietta', '939AXN1B52C'), [])
+
+
+class V9InstallerTests(TestCase):
+    def test_divergent_local_branch_is_preserved_and_integrated(self):
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        installer = Path(__file__).parent.resolve() / 'deploy' / 'install-v9.sh'
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            repo = path / 'repo'
+            repo.mkdir()
+
+            def run(*cmd):
+                return subprocess.check_output(cmd, cwd=repo, stderr=subprocess.STDOUT, text=True).strip()
+
+            run('git', 'init', '-q', '-b', 'production')
+            run('git', 'config', 'user.name', 'Test')
+            run('git', 'config', 'user.email', 'test@example.test')
+            (repo / 'base').write_text('base')
+            run('git', 'add', '.')
+            run('git', 'commit', '-qm', 'base')
+            run('git', 'switch', '-qc', 'codex/carbot-v9')
+            deploy = repo / 'deploy'
+            deploy.mkdir()
+            (deploy / 'update-ubuntu.sh').write_text(
+                '#!/bin/bash\nset -e\ngit -C "$1" show "$3:local"\n'
+            )
+            run('git', 'add', '.')
+            run('git', 'commit', '-qm', 'release')
+            bundle = str(path / 'v9.bundle')
+            run('git', 'bundle', 'create', bundle, 'refs/heads/codex/carbot-v9')
+            run('git', 'switch', '-q', 'production')
+            (repo / 'local').write_text('local-only-config-marker')
+            run('git', 'add', '.')
+            run('git', 'commit', '-qm', 'local')
+            old = run('git', 'rev-parse', 'HEAD')
+            self.assertIn('local-only-config-marker',
+                          run('bash', str(installer), bundle, str(repo), 'carbot.service'))
+            self.assertEqual(run('git', 'rev-parse', 'HEAD'), old)
+            self.assertEqual(run('git', 'status', '--porcelain'), '')

@@ -1,10 +1,14 @@
 """Build and query the local SQLite mechanical catalogue."""
 import argparse
 import csv
+import hashlib
+import io
 import json
 import os
 import sqlite3
 import tempfile
+import re
+import zipfile
 from contextlib import closing
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -14,6 +18,9 @@ from eu_market import FUEL_CODES, normalized
 ROOT = Path(__file__).resolve().parent / 'catalogues'
 INDEX = ROOT / 'mechanical.sqlite3'
 ADEME = ROOT / 'ademe_2026-11-15.csv'
+ADEME_ARCHIVE = ROOT / 'ademe_2015.zip'
+ARCHIVE_SOURCE = 'https://www.data.gouv.fr/datasets/emissions-de-co2-et-de-polluants-des-vehicules-commercialises-en-france'
+ARCHIVE_SHA256 = 'ffd87cbcb91392e4892bb514414234bfe4ddd83c52302e12f3434110ddcd315f'
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -23,6 +30,11 @@ CREATE TABLE variant (id INTEGER PRIMARY KEY, make TEXT NOT NULL, model TEXT NOT
     version TEXT, generation TEXT, engine_code TEXT, family TEXT, cc INTEGER, kw NUMERIC,
     fuel TEXT NOT NULL, year_from INTEGER, year_to INTEGER, production_from TEXT, production_to TEXT,
     gearbox TEXT, gearbox_code TEXT, gears INTEGER, source_id TEXT NOT NULL REFERENCES source);
+CREATE TABLE homologation_archive (cnit TEXT NOT NULL, tvv TEXT NOT NULL, make TEXT NOT NULL,
+    model TEXT NOT NULL, version TEXT NOT NULL, energy_code TEXT NOT NULL, kw NUMERIC, gearbox_description TEXT,
+    UNIQUE (cnit, tvv, make, model, version, energy_code, kw, gearbox_description));
+CREATE INDEX historical_tvv ON homologation_archive (make, model, tvv);
+CREATE INDEX historical_cnit ON homologation_archive (cnit);
 CREATE INDEX variant_model ON variant (make, model);
 CREATE INDEX variant_family ON variant (family);
 CREATE TABLE knowledge (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, family TEXT, make TEXT, model TEXT,
@@ -82,6 +94,35 @@ def ademe_variants():
                            kw=number(row['kw']), gears=number(row['gears']), source_id='ademe')
 
 
+
+def archive_variants():
+    with ADEME_ARCHIVE.open('rb') as raw:
+        if hashlib.sha256(raw.read()).hexdigest() != ARCHIVE_SHA256:
+            raise ValueError('O ficheiro ADEME histórico não corresponde à edição verificada.')
+        raw.seek(0)
+        with zipfile.ZipFile(raw) as archive:
+            with archive.open('fic_etiq_edition_40-mars-2015.csv') as handle:
+                reader = csv.DictReader(io.TextIOWrapper(handle, encoding='cp1252'), delimiter=';')
+                for row in reader:
+                    cnit = row['cnit'].strip().upper()
+                    tvv = row['tvv'].strip().upper()
+                    if not re.fullmatch(r'[A-Z0-9]{6,24}', cnit) or not tvv:
+                        continue
+                    yield (cnit, tvv, brand(row['lib_mrq_doss']), normalized(row['lib_mod_doss']),
+                           row['dscom'].strip(), row['energ'].strip(), number(row['puiss_max']),
+                           ' '.join(row['typ_boite_nb_rapp'].split()))
+
+
+def archive_matches(db, make, model, tvv):
+    if not tvv or not make or not model:
+        return []
+    return db.execute(
+        'SELECT DISTINCT version, kw, cnit FROM homologation_archive '
+        'WHERE make=? AND model=? AND tvv=? ORDER BY version, kw, cnit',
+        (make, model, str(tvv).strip().upper()),
+    ).fetchall()
+
+
 def build(target=INDEX):
     seed = json.loads((ROOT / 'mechanical.json').read_text(encoding='utf-8'))
     fd, staged = tempfile.mkstemp(dir=target.parent, prefix='.mechanical-', suffix='.sqlite3')
@@ -94,7 +135,8 @@ def build(target=INDEX):
                 insert(db, 'variant', VARIANT_COLUMNS, seed['variants'])
                 insert(db, 'variant', VARIANT_COLUMNS, ademe_variants())
                 insert(db, 'knowledge', KNOWLEDGE_COLUMNS, seed['knowledge'])
-                db.execute('PRAGMA user_version = 3')
+                db.executemany('INSERT OR IGNORE INTO homologation_archive VALUES (?,?,?,?,?,?,?,?)', archive_variants())
+                db.execute('PRAGMA user_version = 4')
             if db.execute('PRAGMA integrity_check').fetchone() != ('ok',):
                 raise ValueError('Catálogo SQLite inválido.')
         os.chmod(staged, 0o644)
@@ -114,6 +156,7 @@ def coverage(path=INDEX):
         return {label: db.execute(query).fetchone()[0] for label, query in {
             'fabricantes': 'SELECT count(DISTINCT make) FROM variant',
             'variantes técnicas': 'SELECT count(*) FROM variant',
+            'referências históricas ADEME': 'SELECT count(*) FROM homologation_archive',
             'famílias': 'SELECT count(DISTINCT family) FROM variant',
             'problemas': "SELECT count(*) FROM knowledge WHERE kind='problem'",
             'planos': "SELECT count(*) FROM (SELECT DISTINCT family, make, model, generation, edition_year, fuel, engine_cc FROM knowledge WHERE kind='maintenance')",

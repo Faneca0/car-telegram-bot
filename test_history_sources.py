@@ -109,7 +109,12 @@ class Flow(unittest.IsolatedAsyncioTestCase):
         with patch('bot.hs.collect',return_value={'auction':hs.auction_normalize(AUCTION,VIN),'mot':hs.mot_normalize(MOT,VIN)}) as collect:
             await bot.handle_text(u,self.ctx)
             self.assertEqual(collect.call_args.args[0],VIN)
-            self.assertIn('Front end',str(self.ctx.user_data['history_session'][2])); u.message.reply_photo.assert_awaited_once()
+            self.assertIn('Front end', str(self.ctx.user_data['history_session'][2]))
+            u.message.reply_photo.assert_awaited()
+            pages = u.message.reply_photo.await_args_list
+            if len(pages) > 1:
+                for index, page in enumerate(pages, 1):
+                    self.assertTrue(page.kwargs['caption'].endswith(f'{index}/{len(pages)}'))
             u2=self.update(PLATE); u2.message.reply_photo=AsyncMock(); await bot.handle_text(u2,self.ctx); self.assertEqual(collect.call_count,1)
         bot._lock_session(self.ctx); self.assertNotIn('history_session',self.ctx.user_data)
 

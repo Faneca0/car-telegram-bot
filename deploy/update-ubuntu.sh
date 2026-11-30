@@ -171,4 +171,7 @@ fi
 "${service_control[@]}" start "$service"
 sleep 5
 "${systemd[@]}" is-active --quiet "$service"
+if [[ ${CARBOT_CHECK_OLLAMA:-0} == 1 ]]; then
+    timeout 15s ollama show "${OLLAMA_MODEL:-qwen2.5:3b}" >/dev/null
+fi
 echo "CarBot atualizado para $target. Cópia de segurança: $backup"

@@ -212,6 +212,18 @@ def build(document_rows, local, stored, *, mileage=None, measured=False, identit
             variants = db.execute('SELECT v.*, s.name, s.url FROM variant v JOIN source s ON s.id=v.source_id '
                                   'WHERE v.make=? AND v.model=?', (data['make'], data['model'])).fetchall()
             narrowed = [row for row in variants if compatible(row, data)]
+            archive = catalog.archive_matches(db, data['make'], data['model'], doc.get('variant_version'))
+            if archive:
+                links['ADEME · Homologações francesas de 2015'] = catalog.ARCHIVE_SOURCE
+                consistent = [row for row in archive
+                              if row['kw'] is None or data['kw'] is None or abs(row['kw'] - data['kw']) <= 2]
+                for row in consistent[:4]:
+                    power = f" · {row['kw']} kW" if row['kw'] is not None else ''
+                    identity_rows.append(('Candidato ADEME histórico', f"{row['version']}{power} · CNIT {row['cnit']}"))
+                if not consistent:
+                    identity_rows.append(('Potência divergente na ADEME histórica',
+                                          'Confirmar a potência e o tipo/variante/versão no documento original.'))
+
             if data['version']:
                 exact = [row for row in narrowed if normalized(row['version']) == data['version']]
                 if exact:

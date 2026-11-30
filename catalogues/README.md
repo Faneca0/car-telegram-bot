@@ -11,3 +11,17 @@
 - O portal IDAE disponibiliza o histórico para consulta. As condições IDAE limitam a reprodução e distribuição pública dos conteúdos. Usa CARBOT_IDAE_CATALOGUE com autorização compatível. O enriquecimento por código usa a mesma chave estrita de homologação e tipo/variante/versão da V8.1. [Guia IDAE e CSV](https://coches.idae.es/guia-emisiones-consumos) · [Aviso legal IDAE](https://www.idae.es/aviso-legal)
 - As recolhas têm âmbitos próprios. A campanha NHTSA incluída é apresentada para origem americana documentada. Safety Gate e KBA ficam como portais de confirmação. DEKRA é usado no fluxo de associação documental. [Safety Gate](https://ec.europa.eu/safety-gate-alerts/screen/webReport) · [KBA](https://www.kba.de/) · [DEKRA](https://www.dekra.de/)
 - As referências portuguesas de custo são valores horários médios referidos pela ANECRA em entrevista ao ACP. O tempo de trabalho, os preços de peças e o regime de IVA dependem do orçamento. [ACP](https://www.acp.pt/o-clube/revista-acp/podcasts/detalhe/falta-de-mao-de-obra-pressiona-custos-nas-oficinas)
+
+## Arquivo histórico ADEME
+
+A edição oficial de março de 2015 integra o pacote V9. O importador local
+`mechanical_catalogue.py --build` verifica o SHA-256 do ZIP oficial e importa
+o CNIT, o tipo/variante/versão, a designação comercial, a energia, a potência
+e a descrição da transmissão. O índice mantém este arquivo separado das
+variantes recentes e das regras de manutenção. A edição tem 20 880 referências
+e 20 823 pares CNIT e tipo/variante/versão distintos. Esses números contam
+referências francesas e podem incluir configurações comerciais repetidas.
+O dossiê consulta este arquivo por marca, modelo e código documental exatos.
+Os resultados são candidatos históricos, sem confirmação individual ou uso
+em impostos. A origem está marcada como Licence Ouverte no catálogo público.
+[Arquivo oficial ADEME](https://www.data.gouv.fr/datasets/emissions-de-co2-et-de-polluants-des-vehicules-commercialises-en-france)
