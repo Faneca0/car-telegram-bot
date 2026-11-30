@@ -5,6 +5,7 @@ from datetime import date
 OPERATIONS = {
     'oleo_motor': 'óleo e filtro do motor', 'filtro_combustivel': 'filtro de combustível',
     'filtro_ar': 'filtro de ar do motor', 'filtro_habitaculo': 'filtro de habitáculo',
+    'inspecao_distribuicao': 'inspeção da correia de distribuição',
     'distribuicao': 'distribuição', 'bomba_agua': 'bomba de água', 'velas': 'velas de ignição',
     'liquido_travoes': 'líquido dos travões', 'refrigeracao': 'líquido de refrigeração',
     'caixa_auto': 'óleo e filtro da caixa automática', 'caixa_manual': 'óleo da caixa manual',

@@ -124,6 +124,32 @@ class MechanicalCatalogueTests(TestCase):
         self.assertIn('Correspondência suspensa', dict(conflict['Identificação mecânica']))
         self.assertNotIn('Manutenção preventiva', conflict)
 
+    def test_sportage_plans_distinguish_engine_fuel_and_timing_belt_operations(self):
+        def report(fuel, *, year='2024', cc='1598 cm³', events=()):
+            rows = docs(make='Kia', model='Sportage', fuel=fuel, model_year=year, displacement=cc)
+            return sections(mechanical_report.build(rows, {}, events, mileage=125000, today=TODAY))
+
+        petrol = dict(report('Gasolina')['Manutenção preventiva'])
+        self.assertIn('12 meses / 15 000 km', petrol['óleo e filtro do motor'])
+        self.assertIn('6 meses / 7 500 km', petrol['óleo e filtro do motor'])
+        self.assertIn('75 000 km', petrol['velas de ignição'])
+        self.assertNotIn('distribuição', petrol)
+        inspected = dict(event_type='Manutenção documental', event_date='2026-01-01',
+                         details='inspecao_distribuicao|120000')
+        diesel = dict(report('Diesel', events=[inspected])['Manutenção preventiva'])
+        self.assertIn('24 meses / 20 000 km', diesel['óleo e filtro do motor'])
+        self.assertIn('120 000 km', diesel['inspeção da correia de distribuição'])
+        self.assertIn('Dentro dos limites', diesel['inspeção da correia de distribuição'])
+        self.assertIn('240 000 km', diesel['distribuição'])
+        self.assertIn('Confirmar a última intervenção', diesel['distribuição'])
+        self.assertNotIn('velas de ignição', diesel)
+        self.assertNotIn('Manutenção preventiva', report('Híbrido'))
+        self.assertNotIn('Manutenção preventiva', report('Gasolina', year='2025'))
+        self.assertNotIn('Manutenção preventiva', report('Gasolina', cc='1999 cm³'))
+        unknown = report('Diesel', cc='')
+        self.assertNotIn('Manutenção preventiva', unknown)
+        self.assertIn('Cilindrada por confirmar', dict(unknown['Identificação mecânica']))
+
     def test_public_exact_plate_can_supply_explicit_model_year(self):
         def evidence(label):
             return investigation_pt.extract([{'results': [{

@@ -252,6 +252,11 @@ def build(document_rows, local, stored, *, mileage=None, measured=False, identit
                             note = ('Ano-modelo por confirmar', 'Confirmar o ano-modelo para selecionar o manual de manutenção.')
                             if note not in identity_rows:
                                 identity_rows.append(note)
+                        elif (kind == 'maintenance' and fact['engine_cc'] and not data['cc']
+                              and fact['edition_year'] == data['model_year']):
+                            note = ('Cilindrada por confirmar', 'Confirmar a cilindrada para selecionar o plano de manutenção.')
+                            if note not in identity_rows:
+                                identity_rows.append(note)
                         elif kind in ('breakdown', 'inspection'):
                             link(fact)
                             label = 'Assistências · ADAC' if kind == 'breakdown' else 'Inspeções · TÜV'
@@ -321,6 +326,7 @@ def candidate_rows(candidates, link):
 def applicable(fact, data, families):
     if (fact['model'] and fact['model'] != model_name(data['make'], data['model'])
             or fact['fuel'] and fact['fuel'] != data['fuel']
+            or fact['engine_cc'] and data['cc'] and fact['engine_cc'] != data['cc']
             or fact['family'] and fact['family'] not in families):
         return False
     if fact['generation'] and data['generation'] and normalized(fact['generation']) != data['generation']:
@@ -335,6 +341,8 @@ def applicable(fact, data, families):
 
 def applies_plan(fact, direct, data):
     if fact['edition_year'] and fact['edition_year'] != data['model_year']:
+        return False
+    if fact['engine_cc'] and fact['engine_cc'] != data['cc']:
         return False
     if fact['gearbox'] and fact['gearbox'] != data['gearbox']:
         return False
@@ -364,8 +372,8 @@ def plan_text(plan, services, first, km, today):
         status = 'Intervenções divergentes na última data.'
     else:
         status = buyer_checks.maintenance_status(plan, None, first, km, today)
-    return ' · '.join((f"{plan['operation']} {interval}", status, plan['check_text'], plan['conditions'],
-                       f"{plan['name']} · {plan['reference_date']}"))
+    return ' · '.join(filter(None, (f"{plan['operation']} {interval}", status, plan['check_text'],
+                                  plan['conditions'], f"{plan['name']} · {plan['reference_date']}")))
 
 
 def rank_checks(rows, ask):
