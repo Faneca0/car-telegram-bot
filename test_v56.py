@@ -22,7 +22,7 @@ class InternationalVIN(unittest.TestCase):
     def test_render_data(self):
         r=vi.extract(payload(f'VIN: {VIN}\nLot: 12345678'),VIN)
         b=cd.blocks({}, {}, '',history={'vin_web':{'status':'ok','records':r}})
-        self.assertEqual(b[0]['rows'][0],('Leilão','Lote 12345678'))
+        self.assertEqual(b[0]['rows'][0],('Registo VIN 1 · Leilão · Data por apurar','Lote 12345678'))
     def test_provider_only_never_sent(self):
         v,c=hs.independent_vin('PLATE','AB-12-CD',{},[],{'fields':{'vin':VIN}})
         with patch.object(vi,'lookup') as q,patch.object(hs,'recall_candidates',return_value={}):

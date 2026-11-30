@@ -24,7 +24,7 @@ class Enrichment(unittest.TestCase):
         for k in ('Tara','Portas','Cor'): self.assertNotIn(k,rows)
     def test_price_graph_no_extra_query(self):
         p={'status':'ok','listings':[{'date':'2024-01-01','source':'OLX','price':9000,'km':100000},{'date':'2025-01-01','source':'OLX','price':8000,'km':110000}]}
-        b=cd.blocks({}, {}, '',photos=p)[0]; self.assertEqual(b['price_chart'][0],'price'); self.assertEqual(b['chart'][0],'km'); self.assertNotIn('OLX',str(b))
+        b=cd.blocks({}, {}, '',photos=p)[0]; self.assertEqual(b['price_chart'][0],'price'); self.assertEqual(b['chart'][0],'km'); self.assertIn('OLX',str(b))
     def test_conflicting_prices_no_chart(self):
         p={'status':'ok','listings':[{'date':'2024-01-01','price':9000},{'date':'2025-01-01','price':8000},{'date':'2025-01-01','price':8500}]}
         self.assertNotIn('price_chart',cd.blocks({}, {}, '',photos=p)[0])

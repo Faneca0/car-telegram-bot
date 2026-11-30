@@ -1,7 +1,7 @@
 """Local, evidence-only CarBot PNGs. No generative text or invented values."""
 import io, re, hashlib, os, unicodedata
 from datetime import date
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 from PIL import Image, ImageDraw, ImageOps
 from visual_report import font, localized, market_values, section_map
 import history_sources as hs
@@ -85,6 +85,34 @@ def empty_message(provider):
     if status in ('unavailable','invalid_response'): return 'Consulta temporariamente indisponível. Tenta mais tarde.'
     if status=='not_found': return 'Matrícula sem correspondência nesta consulta.'
     return 'Consulta sem resultado'
+
+
+def public_observations(photos, history):
+    listings = (photos.get('listings') or ()) if photos.get('status') in ('ok', 'partial') else ()
+    web = history.get('vin_web') or {}
+    records = (web.get('records') or ()) if web.get('status') == 'ok' else ()
+    return sorted(listings, key=lambda entry: entry.get('date') or ''), [
+        entry for entry in records if entry.get('category') in ('Anúncio', 'Leilão')
+    ]
+
+
+def public_links(photos, history):
+    import listing_history
+    import vin_international
+
+    listings, records = public_observations(photos, history)
+    links = []
+    for index, listing in enumerate(listings, 1):
+        for portal, url in listing.get('sources', ()):
+            if listing_history.site(url):
+                links.append((f'Anúncio PT {index} · {portal}', url))
+    for index, entry in enumerate(records, 1):
+        url = entry.get('url')
+        if vin_international.category(url):
+            parsed = urlsplit(url)
+            links.append((f'Registo VIN {index} · {parsed.hostname}', url))
+    return [(label, urlunsplit(('https', parsed.hostname, quote(parsed.path, safe='/%-._~'), '', '')))
+            for label, url in links if (parsed := urlsplit(url)).hostname]
 
 
 def blocks(fields, analysis, report, provider=None, history=None, photos=None):
@@ -193,12 +221,12 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
             if e.get('photos'): ar.append(row('Fotos indicadas',e['photos']))
         for e in a.get('sales',[]): ar.append(row(join(date_label(e.get('date')),e.get('platform')),join(e.get('status'),str(e['price'])+' (moeda não confirmada)' if e.get('price') is not None else '')))
         add('Leilões e danos declarados',ar,'Danos declarados em leilão; não equivalem a sinistro confirmado.')
+    public_listings, public_records = public_observations(photos, history)
     web=history.get('vin_web') or {}; wr=[]; web_prices=set()
     if web.get('status')=='ok':
-        for e in web.get('records',[]):
-            if e.get('category') not in ('Leilão','Anúncio'): continue
+        for index, e in enumerate(public_records, 1):
             details=join('Lote '+value(e.get('lot')) if value(e.get('lot')) else '',num(e['km'])+' km · declarados' if type(e.get('km'))==int else '', num(e['price_eur'])+' € · anunciados' if type(e.get('price_eur'))==int else '', 'Dano declarado: '+value(e['damage']) if value(e.get('damage')) else '')
-            if details: wr.append(row(join(e['category'],date_label(e.get('date'))),details))
+            if details: wr.append(row(join(f'Registo VIN {index}', e['category'], date_label(e.get('date')) or 'Data por apurar'),details))
             stamp = hs.day(e.get('date'))
             if e['category'] == 'Anúncio' and stamp and type(e.get('price_eur')) is int and e['price_eur'] > 0:
                 web_prices.add((date.fromisoformat(stamp), e['price_eur']))
@@ -234,11 +262,13 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         elif pending and l.startswith('  ') and not l.strip().startswith('Fonte:'): mech.append(row('Verificação',l.strip()))
         else: pending=False
     add('Mecânica · problemas documentados',mech,'Correspondência possível de família; não são avarias detetadas neste veículo.')
-    listings=photos.get('listings') or [] if photos.get('status') in ('ok','partial') else []
+    listings = public_listings
     lr=[]; points=[]; prices=[]
-    for l in sorted(listings,key=lambda x:x.get('date') or ''):
+    for index, l in enumerate(listings, 1):
         k,p=l.get('km'),l.get('price'); v=join(num(p)+' €' if type(p)==int else '',num(k)+' km' if type(k)==int else '')
-        if v: lr.append(row(date_label(l.get('date')) or 'Anúncio',v))
+        if v:
+            lr.append(row(join(f'Anúncio PT {index}', date_label(l.get('date')) or 'Data por apurar',
+                               l.get('source')), v))
         if l.get('date'):
             try:
                 stamp=date.fromisoformat(l['date'])
@@ -247,13 +277,15 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
                     if type(p)==int and p>0: prices.append((stamp,p))
             except (ValueError,TypeError): pass
     add('Danos declarados em anúncios', [
-        (l['source'], join(date_label(l.get('date')), l['damage']))
-        for l in listings if l.get('damage')
+        (join(f'Anúncio PT {index}', l.get('source')),
+         join(date_label(l.get('date')) or 'Data por apurar', l['damage']))
+        for index, l in enumerate(listings, 1) if l.get('damage')
     ], 'Declaração pública associada por matrícula. A ocorrência e a causa ficam por confirmar.')
     if any(a[0]<b[0] and a[1]>b[1] for a in points for b in points): lr.append(row('Atenção','Descida entre quilometragens anunciadas; não prova adulteração.'))
     add('Anúncios e preços',lr,'Valores anunciados; não confirmam venda ou quilometragem real.',('km',sorted(set(points))) if len({d for d,k in points})>=2 and len(set(points))==len({d for d,k in points}) else None)
     if lr and len({d for d,p in prices})>=2 and len(set(prices))==len({d for d,p in prices}):
         out[-1]['price_chart']=('price',sorted(set(prices)))
+    add('Ligações dos registos públicos', public_links(photos, history))
     personal=[]; pkm=[]; pprice=[]
     for e in history.get('personal_observations',[]):
         try:
@@ -499,7 +531,7 @@ def compact_blocks(items):
     compact = []
     for block in items:
         title = block['title']
-        if title in ('Estado da investigação', 'Fontes da investigação', 'Fontes mecânicas'):
+        if title in ('Estado da investigação', 'Fontes da investigação', 'Fontes mecânicas', 'Ligações dos registos públicos'):
             continue
         rows = block['rows']
         if title == 'Ficha técnica':

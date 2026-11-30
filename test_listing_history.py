@@ -11,7 +11,7 @@ def extract(*rows): return lh.extract([{'results':list(rows)}],PLATE)
 
 class ListingTests(unittest.TestCase):
     def test_exact(self):
-        self.assertEqual(extract(row()),[{'source':'Standvirtual','price':8950,'km':125000,'date':'2025-10-20'}])
+        self.assertEqual(extract(row()),[{'source':'Standvirtual','price':8950,'km':125000,'date':'2025-10-20','sources':[('Standvirtual',URL.replace('www.',''))]}])
     def test_wrong_plate(self):
         self.assertEqual(extract(row(TEXT.replace('AL-31-EP','AL-31-ER'))),[])
     def test_requires_label(self):

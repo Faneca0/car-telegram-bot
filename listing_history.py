@@ -3,6 +3,7 @@ No scraping, AI inference, additional API calls or storage. Not verified history
 """
 from datetime import date, datetime
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 # Only known individual listing URL shapes; deliberately reject search/category pages.
@@ -62,10 +63,52 @@ def published(text):
             continue
     return next(iter(values)) if len(values) == 1 else None
 
+def publication_signals(block, entry):
+    plain = unicodedata.normalize('NFKD', block.casefold())
+    words = re.findall(r'[a-z0-9]+', ''.join(ch for ch in plain if not unicodedata.combining(ch)))
+    images = set()
+    for image in (entry.get('images') or [])[:12]:
+        url = image.get('url') if isinstance(image, dict) else image
+        try:
+            parsed = urlsplit(url)
+            if parsed.scheme == 'https' and parsed.hostname and parsed.path not in ('', '/'):
+                images.add((parsed.hostname, parsed.path))
+        except (ValueError, TypeError, AttributeError):
+            continue
+    return ' '.join(words), images
+
+
+def same_publication(first, second):
+    text_a, images_a = first
+    text_b, images_b = second
+    if text_a == text_b or images_a & images_b:
+        return True
+    words_a, words_b = text_a.split(), text_b.split()
+    if min(len(words_a), len(words_b)) < 12:
+        return False
+    a = set(zip(words_a, words_a[1:], words_a[2:]))
+    b = set(zip(words_b, words_b[1:], words_b[2:]))
+    return len(a & b) / len(a | b) >= 0.8
+
+
+def publication_groups(entries):
+    groups = []
+    for entry in entries:
+        related = [group for group in groups if any(entry[0] == item[0] or
+                   same_publication(entry[1], item[1]) for item in group)]
+        group = [entry]
+        for previous in related:
+            groups.remove(previous)
+            group.extend(previous)
+        groups.append(group)
+    return groups
+
+
 def extract(payloads, plate):
     from vehicle_photos import plate_value, plate_match
     p = plate_value(plate)
     records = {}
+    signals = {}
     conflicted = set()
     # Require explicit plate label, not only a search query, title or generic photo.
     label = re.compile(r'\bmatr[ií]cula\s*[:=]?\s*' + r'[ \-–—]?'.join(p[i:i+2] for i in (0,2,4)) + r'(?![A-Z0-9])', re.I | re.ASCII)
@@ -107,7 +150,20 @@ def extract(payloads, plate):
                 if src[1] in records and records[src[1]] != item:
                     records.pop(src[1]); conflicted.add(src[1]); break
                 records[src[1]] = item
-    return list(records.values())[:8]
+                signals[src[1]] = publication_signals(block, row)
+    observations = []
+    for group in publication_groups([(key, signals[key]) for key in records]):
+        distinct = {}
+        for key, _ in group:
+            item = records[key]
+            fingerprint = tuple(item.get(field) for field in ('date', 'km', 'price', 'damage'))
+            distinct.setdefault(fingerprint, []).append(key)
+        for keys in distinct.values():
+            keys = sorted(keys)
+            item = dict(records[keys[0]])
+            item['sources'] = [(records[key]['source'], 'https://' + key) for key in keys]
+            observations.append(item)
+    return observations[:8]
 
 def summary(result):
     lines = ['ANÚNCIOS PÚBLICOS — PORTUGAL']

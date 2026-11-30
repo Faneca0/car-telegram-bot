@@ -751,7 +751,8 @@ async def _report(msg, context, kind, identifier, key):
                 return
             picture = io.BytesIO(png); picture.name = f"carbot_{i}.png"
             caption = f"CarBot · {identifier}" + (f" · {i}/{len(pages)}" if len(pages)>1 else "")
-            links = list((history.get('mechanical') or {}).get('links', ()))[:5]
+            links = clean_dashboard.public_links(photos, history) if i == 1 else []
+            links.extend((history.get('mechanical') or {}).get('links', ())[:5])
             if kind == 'PLATE' and not history.get('identity_conflict'):
                 links.extend((('Relatório de inspeções · IMT', portugal_history.IMT),
                               ('Identificar seguradora · ASF', portugal_history.ASF),

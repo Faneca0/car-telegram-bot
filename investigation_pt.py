@@ -121,8 +121,11 @@ def public_vin_sources(payloads, plate):
                 tokens=set(vin_token.findall(block.upper()))
                 if matches and tokens==matches:
                     for candidate in matches:
-                        found.setdefault(candidate, set()).add(source[0])
-    return found
+                        found.setdefault(candidate, []).append((source[1], lh.publication_signals(block, item), source[0]))
+    return {
+        vin: {min(group, key=lambda entry: entry[0])[2] for group in lh.publication_groups(entries)}
+        for vin, entries in found.items()
+    }
 
 
 def public_vins(payloads, plate):
