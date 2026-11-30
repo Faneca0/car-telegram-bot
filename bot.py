@@ -42,6 +42,7 @@ import mechanical_pt
 import mechanical_report
 import portugal_history
 import query_changes
+import electric_profile
 import sqlite3
 import vehicle_photos
 import listing_history
@@ -735,9 +736,32 @@ async def _report(msg, context, kind, identifier, key):
             independent = vehicle
         profile = (vehicle or {}).get(PROFILE) or {}
         independent = independent or {k: profile[k] for k in ('make', 'model') if k in profile}
+        if not independent and not history.get('identity_conflict'):
+            published = photos.get('technical_evidence') or {}
+            independent = {field: values[0] for field, values in published.items()
+                           if field in ('make', 'model', 'fuel', 'engine_size', 'power_kw', 'version', 'battery_kwh')
+                           and len(values) == 1}
+            if independent:
+                independent['specs_source'] = 'Anúncio público associado por matrícula'
+        technical_document = dict(history.get('document_specs', ()))
+        ev_inputs = {field: technical_document.get(document_specs.FIELDS[field][0])
+                     for field in ('battery_usable', 'charge_ac', 'charge_dc')}
+
         current_km = evidence_report.mechanical_mileage(result, profile)
         blocked = history.get('identity_conflict') or any(
             item.get('code') == 'IDENTITY_CONFLICT' for item in result.get('alerts', ()))
+        if not blocked:
+            tariff_label = document_specs.FIELDS['electric_tariff'][0]
+            tariff = (finance_report.quantity(technical_document[tariff_label])
+                      if tariff_label in technical_document else portugal_costs.number(os.getenv('CARBOT_ELECTRIC_TARIFF_EUR_KWH'), 0, 20))
+            history['charging_profile'] = electric_profile.charging_rows(ev_inputs, tariff)
+            reference = electric_profile.manufacturer_reference(independent, {
+                **ev_inputs, **{field: technical_document.get(document_specs.FIELDS[field][0])
+                               for field in ('make', 'model', 'fuel')},
+            })
+            if reference:
+                history['charging_reference'] = [reference]
+                history['charging_links'] = [('Renault Portugal · Carregamento', electric_profile.RENAULT_CHARGING)]
         rank = rank_mechanical_checks if (local_ai_enabled()
                 and context.user_data.get('ai_opt_in', True) is True
                 and os.getenv('CARBOT_MECHANICAL_OLLAMA') == '1') else None
@@ -791,6 +815,7 @@ async def _report(msg, context, kind, identifier, key):
             picture = io.BytesIO(png); picture.name = f"carbot_{i}.png"
             caption = f"CarBot · {identifier}" + (f" · {i}/{len(pages)}" if len(pages)>1 else "")
             links = clean_dashboard.public_links(photos, history) if i == 1 else []
+            links.extend(history.get('charging_links', ()))
             links.extend((history.get('mechanical') or {}).get('links', ())[:5])
             if kind == 'PLATE' and not history.get('identity_conflict'):
                 links.extend((('Relatório de inspeções · IMT', portugal_history.IMT),

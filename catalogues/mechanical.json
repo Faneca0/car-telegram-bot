@@ -199,6 +199,30 @@
       "reference_date": "2026-11-30",
       "market": "EU",
       "basis": "consulta"
+    },
+    {
+      "id": "sg-tesla",
+      "name": "Safety Gate · SR/02850/26",
+      "url": "https://ec.europa.eu/safety-gate-alerts/api/download/notification/detail/pdf/10119201/en",
+      "reference_date": "2026-11-30",
+      "market": "EU",
+      "basis": "consulta de alerta oficial"
+    },
+    {
+      "id": "sg-yamaha",
+      "name": "Safety Gate · SR/01191/25",
+      "url": "https://ec.europa.eu/safety-gate-alerts/api/download/notification/detail/pdf/10093749/en",
+      "reference_date": "2026-11-30",
+      "market": "EU",
+      "basis": "consulta de alerta oficial"
+    },
+    {
+      "id": "sg-skoda",
+      "name": "Safety Gate · campanha Škoda 48LS",
+      "url": "https://ec.europa.eu/safety-gate-alerts/api/download/notification/detail/pdf/10119544/en",
+      "reference_date": "2026-11-30",
+      "market": "EU",
+      "basis": "consulta de alerta oficial"
     }
   ],
   "variants": [
@@ -1520,6 +1544,123 @@
       "check_text": "Confirmar a edição, a especificação do componente e o plano para uso severo.",
       "confirmation": "Fabricante",
       "conditions": "Manual europeu Kona SX2, ano-modelo 2026. Confirmar edição aplicável ao veículo."
+    },
+    {
+      "kind": "campaign",
+      "make": "tesla",
+      "model": "model 3",
+      "component": "Proteção em impacto lateral",
+      "production_from": "2024-06-30",
+      "production_to": "2026-05-08",
+      "consequence": "Possível redução da proteção dos ocupantes num impacto lateral.",
+      "source_id": "sg-tesla",
+      "check_text": "Confirmar a aplicação da campanha SB-26-00-006 ao VIN no fabricante.",
+      "confirmation": "Alerta oficial Safety Gate notificado pela Alemanha",
+      "conditions": "Homologação indicada e4*2007/46*1293* (003). Período indicado de 2024-06-30 a 2026-05-08."
+    },
+    {
+      "kind": "campaign",
+      "make": "yamaha",
+      "model": "mt 07",
+      "component": "Embraiagem",
+      "production_from": "2022-12-01",
+      "production_to": "2024-10-26",
+      "consequence": "Possível arrastamento da embraiagem, com deslocação inesperada do motociclo.",
+      "source_id": "sg-yamaha",
+      "check_text": "Confirmar a aplicação da campanha MOD270 ao VIN no fabricante.",
+      "confirmation": "Alerta oficial Safety Gate notificado pela Alemanha",
+      "conditions": "Tipos de homologação indicados no alerta. Período indicado de 2022-12-01 a 2024-10-26."
+    },
+    {
+      "kind": "campaign",
+      "make": "yamaha",
+      "model": "tenere 700",
+      "component": "Embraiagem",
+      "production_from": "2022-12-01",
+      "production_to": "2024-10-26",
+      "consequence": "Possível arrastamento da embraiagem, com deslocação inesperada do motociclo.",
+      "source_id": "sg-yamaha",
+      "check_text": "Confirmar a aplicação da campanha MOD270 ao VIN no fabricante.",
+      "confirmation": "Alerta oficial Safety Gate notificado pela Alemanha",
+      "conditions": "Tipos de homologação indicados no alerta. Período indicado de 2022-12-01 a 2024-10-26."
+    },
+    {
+      "kind": "campaign",
+      "make": "yamaha",
+      "model": "tracer 7",
+      "component": "Embraiagem",
+      "production_from": "2022-12-01",
+      "production_to": "2024-10-26",
+      "consequence": "Possível arrastamento da embraiagem, com deslocação inesperada do motociclo.",
+      "source_id": "sg-yamaha",
+      "check_text": "Confirmar a aplicação da campanha MOD270 ao VIN no fabricante.",
+      "confirmation": "Alerta oficial Safety Gate notificado pela Alemanha",
+      "conditions": "Tipos de homologação indicados no alerta. Período indicado de 2022-12-01 a 2024-10-26."
+    },
+    {
+      "kind": "campaign",
+      "make": "yamaha",
+      "model": "xsr700",
+      "component": "Embraiagem",
+      "production_from": "2022-12-01",
+      "production_to": "2024-10-26",
+      "consequence": "Possível arrastamento da embraiagem, com deslocação inesperada do motociclo.",
+      "source_id": "sg-yamaha",
+      "check_text": "Confirmar a aplicação da campanha MOD270 ao VIN no fabricante.",
+      "confirmation": "Alerta oficial Safety Gate notificado pela Alemanha",
+      "conditions": "Tipos de homologação indicados no alerta. Período indicado de 2022-12-01 a 2024-10-26."
+    },
+    {
+      "kind": "campaign",
+      "make": "skoda",
+      "model": "octavia",
+      "component": "Parafuso da caixa de direção",
+      "production_from": "2015-03-09",
+      "production_to": "2024-06-04",
+      "source_id": "sg-skoda",
+      "consequence": "A corrosão pode provocar rutura de um parafuso e perda de capacidade de direção.",
+      "check_text": "Confirmar a campanha 48LS pelo VIN junto da Škoda.",
+      "confirmation": "Alerta oficial Safety Gate",
+      "conditions": "Abrange determinados Octavia III, Superb III, Karoq e Kodiaq I. Conferir homologação e fabrico no alerta."
+    },
+    {
+      "kind": "campaign",
+      "make": "skoda",
+      "model": "superb",
+      "component": "Parafuso da caixa de direção",
+      "production_from": "2015-03-09",
+      "production_to": "2024-06-04",
+      "source_id": "sg-skoda",
+      "consequence": "A corrosão pode provocar rutura de um parafuso e perda de capacidade de direção.",
+      "check_text": "Confirmar a campanha 48LS pelo VIN junto da Škoda.",
+      "confirmation": "Alerta oficial Safety Gate",
+      "conditions": "Abrange determinados Octavia III, Superb III, Karoq e Kodiaq I. Conferir homologação e fabrico no alerta."
+    },
+    {
+      "kind": "campaign",
+      "make": "skoda",
+      "model": "karoq",
+      "component": "Parafuso da caixa de direção",
+      "production_from": "2015-03-09",
+      "production_to": "2024-06-04",
+      "source_id": "sg-skoda",
+      "consequence": "A corrosão pode provocar rutura de um parafuso e perda de capacidade de direção.",
+      "check_text": "Confirmar a campanha 48LS pelo VIN junto da Škoda.",
+      "confirmation": "Alerta oficial Safety Gate",
+      "conditions": "Abrange determinados Octavia III, Superb III, Karoq e Kodiaq I. Conferir homologação e fabrico no alerta."
+    },
+    {
+      "kind": "campaign",
+      "make": "skoda",
+      "model": "kodiaq",
+      "component": "Parafuso da caixa de direção",
+      "production_from": "2015-03-09",
+      "production_to": "2024-06-04",
+      "source_id": "sg-skoda",
+      "consequence": "A corrosão pode provocar rutura de um parafuso e perda de capacidade de direção.",
+      "check_text": "Confirmar a campanha 48LS pelo VIN junto da Škoda.",
+      "confirmation": "Alerta oficial Safety Gate",
+      "conditions": "Abrange determinados Octavia III, Superb III, Karoq e Kodiaq I. Conferir homologação e fabrico no alerta."
     }
   ]
 }

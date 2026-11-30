@@ -35,6 +35,11 @@ def dossier_rows(elapsed, analysis, history, photos, *, plate_cached=False, vin_
             rows.append((label, 'Falha nesta consulta'))
         elif not cached and any(item.get('status') in ERRORS for item in result.get('attempts', [])):
             rows.append((label, 'A pesquisa devolveu resultados parciais ou falhou numa etapa'))
+    if not vin_cached:
+        for item in (history.get('vin_web') or {}).get('attempts', []):
+            market, count = item.get('market'), item.get('matched')
+            if isinstance(market, str) and len(market) == 2 and type(count) is int:
+                rows.append((f'Pesquisa VIN · {market}', f'{count} correspondências nesta operação'))
     market_status = {
         'insufficient_vehicle_data': 'Faltam marca, modelo, ano, combustível ou quilometragem independentes',
         'insufficient_comparables': 'Amostra de anúncios insuficiente',

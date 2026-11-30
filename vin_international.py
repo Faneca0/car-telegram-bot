@@ -143,13 +143,15 @@ def lookup(vin):
                 host = urlsplit(item['url']).hostname
                 # A domain controls search order only; it is not vehicle evidence.
                 hints.extend(code for suffix, code in suffixes.items() if host.endswith(suffix))
-        for code in research_plan.plan(hints)[:extra]:
+        for code in research_plan.plan(hints, evidence=records)[:extra]:
             country, terms = research_plan.MARKETS[code]
             state, payload = _search(f'"{vin}" {terms}', country)
-            attempts.append({'source': country, 'status': state, 'credits': credited(payload)})
+            attempts.append({'source': country, 'market': code, 'status': state, 'credits': credited(payload)})
             if state != 'ok':
                 break
-            for item in extract(payload, vin):
+            found = extract(payload, vin)
+            attempts[-1]['matched'] = len(found)
+            for item in found:
                 if item not in records:
                     records.append(item)
             if len(records) >= 6:

@@ -13,8 +13,8 @@ def norm(value):
 COLORS = {'preto':'Preto','black':'Preto','branco':'Branco','white':'Branco','cinzento':'Cinzento','cinza':'Cinzento','grey':'Cinzento','gray':'Cinzento','prateado':'Prateado','silver':'Prateado','vermelho':'Vermelho','red':'Vermelho','azul':'Azul','blue':'Azul','verde':'Verde','green':'Verde','castanho':'Castanho','brown':'Castanho','bege':'Bege','beige':'Bege','amarelo':'Amarelo','yellow':'Amarelo','laranja':'Laranja','orange':'Laranja','roxo':'Roxo','purple':'Roxo','dourado':'Dourado','gold':'Dourado','rosa':'Rosa','pink':'Rosa'}
 FUEL = {'gasolina':'Gasolina','petrol':'Gasolina','gasoline':'Gasolina','gasoleo':'Gasóleo','diesel':'Gasóleo','eletrico':'Elétrico','electric':'Elétrico','gpl':'GPL','lpg':'GPL'}
 GEAR = {'manual':'Manual','automatica':'Automática','automatico':'Automática','automatic':'Automática','manual gearbox':'Manual','automatic gearbox':'Automática','cvt':'CVT','dct':'DCT'}
-LABELS = {'make':'Marca','model':'Modelo','vehicle_type':'Tipo de veículo','version':'Versão','abs':'ABS','power_cv':'Potência (cv)','color':'Cor','fuel':'Combustível','transmission':'Caixa','doors':'Portas','engine_size':'Cilindrada','power_kw':'Potência (kW)','co2':'CO₂','vin':'VIN'}
-UNITS = {'power_cv':' cv','engine_size':' cm³','power_kw':' kW','co2':' g/km'}
+LABELS = {'make':'Marca','model':'Modelo','vehicle_type':'Tipo de veículo','version':'Versão','abs':'ABS','power_cv':'Potência (cv)','battery_kwh':'Capacidade anunciada da bateria','color':'Cor','fuel':'Combustível','transmission':'Caixa','doors':'Portas','engine_size':'Cilindrada','power_kw':'Potência (kW)','co2':'CO₂','vin':'VIN'}
+UNITS = {'battery_kwh':' kWh','power_cv':' cv','engine_size':' cm³','power_kw':' kW','co2':' g/km'}
 # Exact field labels and bounded values; never take a colour from a photograph.
 PATTERNS = {
  'make':r'^\s*marca\s*[:=]\s*([\w .-]{2,45})[ \t]*$',
@@ -27,6 +27,7 @@ PATTERNS = {
  'transmission':r'(?:caixa(?: de velocidades)?|transmiss[aã]o)\s*[:=]\s*([A-Za-zÀ-ÿ]+)',
  'doors':r'(?:n[úu]mero de portas|portas)\s*[:=]\s*([2-6])(?!\d)',
  'engine_size':r'cilindrada\s*[:=]\s*(\d{2,5})\s*(?:cm[³3]|cc)(?!\w)',
+ 'battery_kwh':r'^\s*(?:bateria|capacidade da bateria)\s*[:=]\s*(\d{1,3})\s*kWh[ \t]*$',
  'power_cv':r'pot[eê]ncia\s*[:=]\s*(\d{1,3})\s*cv\b',
  'power_kw':r'pot[eê]ncia\s*[:=]\s*(\d{1,3})\s*kW\b',
  'co2':r'(?:emiss[õo]es(?: de)?\s*)?CO[₂2]\s*[:=]\s*(\d{1,3})\s*g\s*/\s*km\b',
@@ -46,9 +47,9 @@ def canonical(key,v):
         v=str(v).upper(); return v if re.fullmatch(r'[A-HJ-NPR-Z0-9]{17}',v,re.ASCII) else None
     if key in ('color','fuel','transmission'):
         return {'color':COLORS,'fuel':FUEL,'transmission':GEAR}[key].get(norm(v))
-    if key in ('doors','engine_size','power_kw','power_cv','co2'):
+    if key in ('doors','engine_size','power_kw','power_cv','co2','battery_kwh'):
         if isinstance(v,bool) or not re.fullmatch(r'\d{1,5}(?:\.0)?',str(v)): return None
-        n=int(float(v)); lo,hi={'doors':(2,6),'engine_size':(49,10000),'power_kw':(1,1500),'power_cv':(1,2000),'co2':(0,1000)}[key]
+        n=int(float(v)); lo,hi={'doors':(2,6),'engine_size':(49,10000),'power_kw':(1,1500),'power_cv':(1,2000),'battery_kwh':(1,300),'co2':(0,1000)}[key]
         return n if lo<=n<=hi else None
     return None
 

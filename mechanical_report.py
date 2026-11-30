@@ -213,7 +213,8 @@ def build(document_rows, local, stored, *, mileage=None, measured=False, identit
                 conflicts.append('Código documental incompatível com as versões de motor indexadas')
                 identity_rows.append(('Correspondência suspensa', 'Confirmar o código e a versão no catálogo do fabricante.'))
             elif len(families) == 1:
-                identity_rows.append(('Família identificada', next(iter(families))))
+                label = 'Família sugerida pelo anúncio' if local.get('specs_source') == 'Anúncio público associado por matrícula' else 'Família identificada'
+                identity_rows.append((label, next(iter(families))))
             elif family_candidates:
                 identity_rows.append(('Famílias possíveis', ' / '.join(sorted(family_candidates))))
             if data['documentary_engine']:

@@ -136,9 +136,13 @@ def _decode_vin(vin):
         value = _text(row.get(source))
         if value:
             specs[target] = value
-    abs_status = _text(row.get("ABS"), 20).casefold()
-    if abs_status in ("standard", "optional", "not available"):
-        specs["abs"] = {"standard": "De série", "optional": "Opcional", "not available": "Indisponível"}[abs_status]
+    equipment_status = {"standard": "De série", "optional": "Opcional", "not available": "Indisponível"}
+    for name, key in (("abs", "ABS"), ("esc", "ESC"), ("traction_control", "TractionControl"),
+                      ("automatic_braking", "CIB"), ("blind_spot", "BlindSpotMon"),
+                      ("lane_departure_warning", "LaneDepartureWarning")):
+        status = equipment_status.get(_text(row.get(key), 20).casefold())
+        if status:
+            specs[name] = status
     year = _text(row.get("ModelYear"), 12)
     if re.fullmatch(r"\d{4}", year, re.ASCII) and 1981 <= int(year) <= date.today().year + 2:
         specs["year"] = year

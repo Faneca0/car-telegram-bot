@@ -295,6 +295,11 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
     add('Anúncios e preços',lr,'Valores anunciados; não confirmam venda ou quilometragem real.',('km',sorted(set(points))) if len({d for d,k in points})>=2 and len(set(points))==len({d for d,k in points}) else None)
     if lr and len({d for d,p in prices})>=2 and len(set(prices))==len({d for d,p in prices}):
         out[-1]['price_chart']=('price',sorted(set(prices)))
+    add('Carregamento elétrico · 20% a 80%', history.get('charging_profile', ()),
+        'Cenário com capacidade utilizável e potência máxima declaradas. Os tempos e o custo excluem perdas, variação da potência e taxas fixas.')
+    add('Carregamento · referência do fabricante', history.get('charging_reference', ()),
+        'Tempo publicado para a versão indicada, sujeito às condições de carregamento.')
+    add('Fontes de carregamento', history.get('charging_links', ()))
     add('Desde a última consulta', history.get('query_changes', ()),
         'Alterações observadas em fontes públicas, com a cobertura disponível em cada consulta.')
     add('Ligações dos registos públicos', public_links(photos, history))
@@ -543,7 +548,7 @@ def compact_blocks(items):
     compact = []
     for block in items:
         title = block['title']
-        if title in ('Estado da investigação', 'Fontes da investigação', 'Fontes mecânicas', 'Ligações dos registos públicos'):
+        if title in ('Estado da investigação', 'Fontes da investigação', 'Fontes mecânicas', 'Ligações dos registos públicos', 'Fontes de carregamento'):
             continue
         rows = block['rows']
         if title == 'Ficha técnica':
@@ -571,7 +576,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'pt_claims', 'query_changes', 'european_market', 'finance', 'mechanical',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'pt_claims', 'query_changes', 'charging_profile', 'charging_reference', 'charging_links', 'european_market', 'finance', 'mechanical',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')

@@ -26,7 +26,9 @@ def decode(vin):
 
 
 LABELS={'make':'Marca','model':'Modelo','year':'Ano-modelo','fuel':'Combustível','engine_code':'Código do motor','engine_size':'Cilindrada','power_kw':'Potência','power_hp':'Potência','transmission':'Caixa','drive_type':'Tração','doors':'Portas','vehicle_type':'Tipo de veículo','body_class':'Carroçaria','version':'Versão','series':'Série','seats':'Lotação','plant_country':'País de fabrico','cylinders':'Cilindros','transmission_speeds':'Relações de caixa'}
-LABELS.update({'abs': 'ABS', 'wheelbase_mm': 'Distância entre eixos', 'gross_weight_class': 'Classe de peso bruto',
+LABELS.update({'abs': 'ABS', 'esc': 'Controlo de estabilidade', 'traction_control': 'Controlo de tração',
+               'automatic_braking': 'Travagem de emergência', 'blind_spot': 'Aviso de ângulo morto',
+               'lane_departure_warning': 'Aviso de saída da faixa', 'wheelbase_mm': 'Distância entre eixos', 'gross_weight_class': 'Classe de peso bruto',
                'electrification': 'Eletrificação', 'battery_type': 'Tecnologia da bateria',
                'battery_kwh': 'Capacidade declarada pela vPIC', 'charger_kw': 'Potência de carregamento declarada pela vPIC'})
 UNITS={'engine_size':' cm³','power_kw':' kW','power_hp':' hp',

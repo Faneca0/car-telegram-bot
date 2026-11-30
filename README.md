@@ -139,3 +139,15 @@ O painel e o PDF mostram novos anúncios identificáveis, mudanças de preço ou
 Para motos, o bot apresenta versão, cilindrada, potência, ABS e transmissão quando declarados na fonte pública. A descodificação vPIC pode acrescentar o ABS, se indicado. As campanhas continuam a depender da cobertura dos catálogos.
 
 Nas recolhas RappelConso, o bot exclui incompatibilidades com datas explícitas de fabrico e com gerações explicitamente identificadas. Uma primeira matrícula anterior ao início do período pode excluir uma campanha. O ano-modelo e as datas de venda não substituem a data de fabrico. A aplicação ao VIN deve ser confirmada pelo fabricante.
+
+### Recolhas europeias, equipamento e elétricos
+
+O catálogo mecânico inclui alertas Safety Gate selecionados para Yamaha, Tesla e Škoda. As referências oficiais no dossiê indicam o período e o âmbito publicado. A confirmação final é feita pelo fabricante através do VIN.
+
+A ficha pode propor variantes técnicas europeias a partir do ADEME e de uma identificação anunciada independente. A vPIC acrescenta indicadores de equipamento quando devolve um estado explícito de série, opcional ou indisponível. O equipamento de fábrica de um VIN europeu exige uma fonte própria do fabricante.
+
+Para Renault Megane E-Tech elétrico e Scenic E-Tech elétrico, o relatório mostra tempos DC publicados pela Renault Portugal quando a capacidade indicada permite selecionar uma referência. O mínimo teórico de 20% a 80% exige capacidade utilizável e potência declaradas. As estimativas não constituem medições de bateria.
+
+A ordenação local por Ollama recebe apenas os países elegíveis, os indícios geográficos e categorias de evidência em falta. Os relatórios de diagnóstico registam o número de correspondências da pesquisa por mercado quando houve uma operação regional.
+
+A validação automatizada usa dados de teste e alguns factos publicados. A cobertura real depende de consultas autorizadas no ambiente de produção. O equipamento de fábrica, histórico oficial do IMT, processos de seguradoras e validação direta com o simulador da AT exigem acessos próprios.
