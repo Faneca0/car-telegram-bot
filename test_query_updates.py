@@ -83,3 +83,16 @@ class QueryUpdates(TestCase):
                 registration = history_sources.recall_candidates('Honda','PCX',first_registration='2022-01-01')
                 self.assertEqual([row['id'] for row in registration['records']], ['1','3','4'])
                 self.assertEqual(registration['period_matches'], 0)
+
+    def test_explicit_salvage_declaration_can_be_found_without_price_or_mileage(self):
+        import listing_history
+        url = 'https://www.olx.pt/d/anuncio/viatura-sinistrada'
+        for status, expected in [('Estado do veículo: Sinistrado', 'sinistrado'),
+                                 ('Perda total: Sim', 'perda total')]:
+            payload = {'results': [{'url': url, 'content': 'Matrícula: AB-12-CD\n' + status}]}
+            rows = listing_history.extract([payload], 'AB-12-CD')
+            self.assertEqual(rows[0]['damage'], expected)
+        for text in ('Estado: Salvado\nSem sinistros', 'Exemplo\nEstado: Salvado',
+                     'Matrícula: XX-11-QQ\nEstado: Salvado'):
+            payload = {'results': [{'url': url, 'content': 'Matrícula: AB-12-CD\n' + text}]}
+            self.assertEqual(listing_history.extract([payload], 'AB-12-CD'), [])

@@ -17,6 +17,11 @@ NUM = r'(?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d{1,7})'
 PRICE = re.compile(r'(?<![\w.,])(?:preço|preco|valor de venda)\s*[:=]?\s*(' + NUM + r')(?:[,.]00)?\s*(?:€|EUR)(?!\w)', re.I)
 DAMAGE = re.compile(r'(?im)^\s*(?:dano principal|danos declarados)\s*[:=]\s*'
                     r'(frontal|traseir[oa]|lateral|estrutural|inunda[cç][aã]o|inc[eê]ndio|capotamento|granizo)\s*$')
+SALVAGE_STATUS = re.compile(
+    r'(?im)^[ \t]*(?:estado(?: do ve[ií]culo)?|condi[cç][aã]o(?: do ve[ií]culo)?)'
+    r'[ \t]*[:=][ \t]*(sinistrad[oa]|salvado|perda total)[ \t]*$'
+)
+TOTAL_LOSS = re.compile(r'(?im)^[ \t]*perda total[ \t]*[:=][ \t]*sim[ \t]*$')
 KM = re.compile(r'(?<!\w)(?:quilometragem|quilómetros|quilometros|kilometragem|odómetro|odometro)\s*[:=]?\s*(' + NUM + r')\s*km\b', re.I)
 ANY_PRICE = re.compile(r'(?<![\w.,])(' + NUM + r')(?:[,.]00)?\s*(?:€|EUR)(?!\w)', re.I)
 ANY_KM = re.compile(r'(?<![\w.,])(' + NUM + r')\s*km\b', re.I)
@@ -140,7 +145,12 @@ def extract(payloads, plate):
                     km = None
                 d = published(block)
                 damage = {value.casefold() for value in DAMAGE.findall(block)}
-                if re.search(r'\b(?:sem (?:danos|sinistros)|não (?:teve|tem|sofreu)|exemplo|comparação)\b', block, re.I):
+                status = {value.casefold() for value in SALVAGE_STATUS.findall(block)}
+                if TOTAL_LOSS.search(block):
+                    status.add('perda total')
+                if not damage and len(status) == 1:
+                    damage = status
+                if re.search(r'\b(?:sem (?:danos|sinistros)|n[aã]o (?:teve|tem|sofreu|foi)|exemplo|comparação)\b', block, re.I):
                     damage.clear()
                 if price is None and km is None and len(damage) != 1:
                     continue

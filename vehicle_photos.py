@@ -73,8 +73,8 @@ def search(variant, strategy='general'):
     p=plate_value(variant)
     queries={
         'general': (f'"{variant}"', []),
-        'listings': (f'"{variant}" venda carro moto', ['standvirtual.com','olx.pt','custojusto.pt']),
-        'auctions': (f'"{variant}" leilão salvado veículo Portugal', []),
+        'listings': (f'"{variant}" (venda carro moto OR sinistrado OR salvado)', ['standvirtual.com','olx.pt','custojusto.pt']),
+        'auctions': (f'"{variant}" (leilão OR salvado OR sinistrado OR "perda total") Portugal', []),
         'specifications': (f'"{variant}" matrícula marca modelo cilindrada', ['standvirtual.com','olx.pt','custojusto.pt']),
     }
     query,domains=queries[strategy]
@@ -89,7 +89,7 @@ def search(variant, strategy='general'):
                 'query': query, 'topic': 'general', 'include_domains': domains,
                 'search_depth': 'basic', 'auto_parameters': False, 'max_results': 12, 'country': 'portugal',
                 'include_images': True, 'include_image_descriptions': True, 'include_answer': False,
-                'include_raw_content': 'text' if strategy in ('listings','specifications') else False, 'include_usage': True, 'safe_search': True}, timeout=(6, 18), allow_redirects=False)
+                'include_raw_content': 'text' if strategy in ('listings','specifications','auctions') else False, 'include_usage': True, 'safe_search': True}, timeout=(6, 18), allow_redirects=False)
             if r.status_code != 200:
                 return {401:'auth',403:'auth',429:'rate',432:'quota',433:'quota'}.get(r.status_code,'unavailable'), {}
             data = r.json()
