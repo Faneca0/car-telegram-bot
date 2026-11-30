@@ -138,3 +138,19 @@ class V9ExpandedReportsTests(TestCase):
         self.assertEqual([label for label, _ in review['evidence_levels']],
                          ['Fonte oficial · DVSA', 'Declaração comercial'])
         self.assertIn('Qualidade das evidências', [title for title, _, _ in evidence_report.sections(review)])
+
+    def test_registration_journey_distinguishes_first_country_and_provenance(self):
+        import evidence_report
+        history = {'document_specs': [('País da primeira matrícula', 'Alemanha'),
+                                      ('País de proveniência', 'Bélgica'),
+                                      ('Primeira matrícula', '2022-01-01'),
+                                      ('Matrícula portuguesa desde', '2023-01-01')]}
+        photos = {'status': 'ok', 'technical_evidence': {'origin': ['Nacional'],
+                                                        'origin_country': ['França']}}
+        rows = dict(evidence_report.assessment({}, history, photos)['provenance_checks'])
+        self.assertIn('365 dias', rows['Intervalo entre matrículas documentadas'])
+        self.assertIn('Bélgica', rows['Proveniência anunciada divergente'])
+        self.assertIn('Alemanha', rows['Origem anunciada por esclarecer'])
+        self.assertIn('Países indicados em etapas diferentes', rows)
+        history['identity_conflict'] = True
+        self.assertEqual(evidence_report.assessment({}, history, photos)['provenance_checks'], [])

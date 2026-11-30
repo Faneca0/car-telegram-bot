@@ -149,6 +149,40 @@ def evidence_levels(analysis, history, photos):
     return rows
 
 
+def provenance_checks(history, photos):
+    from document_specs import FIELDS, normalize
+
+    document = dict(history.get('document_specs', ()))
+    first = day(document.get(FIELDS['first_registration'][0]))
+    portuguese = day(document.get(FIELDS['portuguese_registration'][0]))
+    first_country = normalize('first_country', document.get(FIELDS['first_country'][0]) or '')
+    previous = normalize('previous_country', document.get(FIELDS['previous_country'][0]) or '')
+    public = (photos.get('technical_evidence') or {}) if photos.get('status') in ('ok', 'partial') else {}
+    origins = set(public.get('origin') or ())
+    announced = {country for value in public.get('origin_country', ())
+                 if (country := normalize('previous_country', value))}
+    rows = []
+    if first and portuguese and first < portuguese:
+        elapsed = (date.fromisoformat(portuguese) - date.fromisoformat(first)).days
+        rows.append(('Intervalo entre matrículas documentadas',
+                     f'{elapsed} dias entre {first} e {portuguese}. Confirma as datas nos originais.'))
+    if first_country and previous and first_country != previous:
+        rows.append(('Países indicados em etapas diferentes',
+                     f'Primeira matrícula em {first_country}. Proveniência imediata indicada: {previous}.'))
+    if previous and announced and previous not in announced:
+        rows.append(('Proveniência anunciada divergente',
+                     f'Anúncio: {", ".join(sorted(announced))}. Documento anterior: {previous}.'))
+    elif len(announced) > 1:
+        rows.append(('Proveniências diferentes nos anúncios', ', '.join(sorted(announced))))
+    if {'Nacional', 'Importado'} <= origins:
+        rows.append(('Origem divergente nos anúncios', 'Há declarações de origem nacional e de importação.'))
+    foreign_first = first_country and first_country not in {'PT', 'Portugal'}
+    if 'Nacional' in origins and foreign_first:
+        rows.append(('Origem anunciada por esclarecer',
+                     f'Anunciado como nacional. O documento indica primeira matrícula em {first_country}.'))
+    return rows
+
+
 def assessment(analysis, history, photos, provider=None, report=""):
     timeline = chronology(analysis, history, photos)
     rows = []
@@ -251,6 +285,7 @@ def assessment(analysis, history, photos, provider=None, report=""):
     return {
         'timeline': rows, 'risks': risks, 'strengths': strengths, 'sources': scope,
         'motorcycle_checks': motorcycle_checks,
+        'provenance_checks': [] if identity_conflict else provenance_checks(history, photos),
         'damage_checks': [] if identity_conflict else damage_checks(history, photos),
         'evidence_levels': [] if identity_conflict else evidence_levels(analysis, history, photos),
         'recommendation': recommendation, 'price': price,
@@ -274,6 +309,8 @@ def sections(review):
         ('Verificações dirigidas · danos declarados', review.get('damage_checks', []),
          'As declarações pedem confirmação documental e inspeção. Podem referir o mesmo acontecimento.'),
         ('Avaliação de compra · motociclo', review.get('motorcycle_checks', []), 'Verificações gerais a confirmar no veículo.'),
+        ('Percurso de matrícula', review.get('provenance_checks', []),
+         'A primeira matrícula e a proveniência imediata podem corresponder a etapas diferentes.'),
         ('Qualidade das evidências', review.get('evidence_levels', []), 'O alcance de cada fonte depende dos registos devolvidos.'),
         ('Fontes da investigação', review['sources'], 'Relatório de ' + date.today().isoformat()),
     ]
