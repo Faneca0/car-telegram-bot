@@ -47,6 +47,7 @@ import clean_dashboard
 import evidence_report
 import research_metrics
 import eu_market
+import finance_report
 import document_specs
 from foreign_history import DOCUMENT_SOURCES, inspection_label, inspection_rows, defect_counts, DEFECT_LABELS
 import pdf_report
@@ -637,10 +638,6 @@ async def _report(msg, context, kind, identifier, key):
         history['document_specs'] = document_specs.display(stored)
         history['document_inspections'] = inspection_rows(all_events)
         declared_profile = (vehicle or {}).get(PROFILE) or {}
-        history['import_budget'] = document_specs.import_budget(
-            history['document_specs'], declared_profile.get('price'),
-            (history.get('vin_web') or {}).get('records', ()),
-        )
     if not history.get('identity_conflict'):
         for event in stored if kind != 'UK' else []:
             if event.get('event_type') == 'SoH documental':
@@ -698,6 +695,18 @@ async def _report(msg, context, kind, identifier, key):
         if european_market.get('status') == 'ok':
             european_market['note'] = ' · '.join(filter(None, (market_basis, european_market.get('note'))))
         history['european_market'] = european_market
+    if (kind != 'UK' and not history.get('identity_conflict')
+            and not any(item.get('code') == 'IDENTITY_CONFLICT' for item in result.get('alerts', ()))):
+        independent_docs = history.get('document_specs', [])
+        try:
+            history['finance'] = await asyncio.to_thread(
+                finance_report.build, independent_docs, kind, declared_profile.get('price'),
+                (history.get('vin_web') or {}).get('records', ()), history.get('european_market') or {},
+            )
+        except (ValueError, TypeError, OSError) as exc:
+            logger.warning('Estimativa financeira indisponível: %s', type(exc).__name__)
+        if not _session_active(context) or _active(context) != selected:
+            return
     try:
         # Prefer real OCR-matched photos within the photo section. The header
         # uses a clearly labelled catalogue photo only when no such photo exists.
@@ -732,6 +741,7 @@ async def _report(msg, context, kind, identifier, key):
             context.user_data['pdf_snapshot'] = {
                 'selected': selected, 'created': time.monotonic(),
                 'report': export_text, 'pages': export_pages, 'photos': export_photos,
+                'finance': history.get('finance', {}),
                 'prices': pdf_report.chart_series(pdf_blocks, 'price'),
                 'mileage': pdf_report.chart_series(pdf_blocks, 'km'),
             }
@@ -1209,6 +1219,25 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Associar", callback_data=f"save:{token}"), InlineKeyboardButton("Cancelar", callback_data=f"cancel:{token}")]]))
 
 
+async def finance_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    selected = _active(context)
+    snapshot = context.user_data.get('pdf_snapshot')
+    command = update.message.text.split()[0].split('@')[0].lstrip('/').lower()
+    if (not snapshot or not selected or snapshot['selected'] != selected
+            or selected[2] != _record_key(update.effective_user.id, *selected[:2])
+            or time.monotonic() - snapshot['created'] >= PENDING_TTL):
+        await _reply(update.message, 'Gera primeiro um dossiê com /relatorio.')
+        return
+    section = snapshot.get('finance', {}).get(command)
+    if not section:
+        await _reply(update.message, 'Estimativa indisponível para este dossiê.')
+        return
+    title, rows, note = section
+    await _reply(update.message, '\n'.join([title, *(f'{label} · {text}' for label, text in rows), note]))
+
+
 async def pdf_cmd(update, context):
     if not await _allowed(update, context):
         return
@@ -1350,7 +1379,7 @@ def main():
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))

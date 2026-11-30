@@ -305,10 +305,15 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         'Dados de documentos associados. País de proveniência refere-se à origem declarada, não ao fabrico.')
     add('Bateria e carregamento · dados documentais', electric_document_rows,
         'Especificações dos documentos associados. O SoH exige uma medição própria.')
-    add('Carregamento · estimativa anual', electric_scenario(electric_document_rows),
-        'Cenário de 15 000 km elétricos/ano, com consumo homologado. Perdas de carregamento e taxas fixas excluídas.')
-    add('Orçamento de importação', history.get('import_budget', []),
-        'Estimativa a partir do preço pedido e dos montantes dos documentos associados. Confirma o ISV e o IVA aplicáveis com a AT.')
+    finance = history.get('finance')
+    if finance:
+        for title, rows, note in finance.values():
+            add(title, rows, note)
+    else:
+        add('Carregamento · estimativa anual', electric_scenario(electric_document_rows),
+            'Cenário de 15 000 km elétricos/ano, com consumo homologado. Perdas de carregamento e taxas fixas excluídas.')
+        add('Orçamento de importação', history.get('import_budget', []),
+            'Estimativa a partir do preço pedido e dos montantes dos documentos associados. Confirma o ISV e o IVA aplicáveis com a AT.')
     add('Inspeções documentais', history.get('document_inspections', []),
         'Resultados declarados nos relatórios associados. Confirma a validade no original.')
     if history.get('battery_rows'):
@@ -513,7 +518,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'european_market',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'european_market', 'finance',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')

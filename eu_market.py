@@ -200,4 +200,5 @@ def compare(vehicle, *, path=None, today=None):
             f'Preços pedidos dos últimos {MAX_AGE_DAYS} dias, com pelo menos {MIN_COMPARABLES} anúncios por país. '
             'Ano ±1, janela de quilometragem de 15 a 50 mil km e combustível igual. '
             'Custos de importação e estado do veículo excluídos.')
-    return {'status': 'ok' if rows else 'insufficient_comparables', 'rows': rows, 'note': note}
+    return {'status': 'ok' if rows else 'insufficient_comparables', 'rows': rows, 'note': note,
+            'pt_median': median(by_country['PT']) if len(by_country['PT']) >= MIN_COMPARABLES else None}

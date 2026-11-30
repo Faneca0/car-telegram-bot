@@ -36,13 +36,34 @@ FIELDS = {
     'consumption': ('Consumo elétrico homologado', r'consumo elétrico homologado|certified electric consumption'),
     'co2_wltp': ('CO₂ WLTP', r'CO[₂2] WLTP'),
     'co2_nedc': ('CO₂ NEDC', r'CO[₂2] NEDC'),
+    'fuel_consumption': ('Consumo de combustível homologado', r'consumo de combustível homologado|certified fuel consumption'),
+    'particles': ('Partículas homologadas', r'partículas homologadas|certified particles'),
+    'electric_range': ('Autonomia em modo elétrico', r'autonomia em modo elétrico|electric-only range'),
+    'first_country': ('País da primeira matrícula', r'país da primeira matrícula|first registration country'),
+    'co2_cycle': ('Ciclo fiscal CO₂', r'ciclo fiscal CO[₂2]|CO[₂2] tax cycle'),
+    'thermal_fuel': ('Combustível do motor térmico', r'combustível do motor térmico|combustion engine fuel'),
+    'powertrain': ('Tipo de propulsão', r'tipo de propulsão|powertrain'),
+    'import_status': ('Condição para ISV', r'condição para ISV|ISV vehicle status'),
+    'vehicle_class': ('Categoria de homologação', r'categoria de homologação|vehicle category'),
+    'dav_deadline': ('Termo do prazo da DAV', r'termo do prazo da DAV|DAV filing deadline'),
+    'weighted_consumption_cycle': ('Ciclo dos consumos ponderados', r'ciclo dos consumos ponderados|weighted consumption cycle'),
+    'approval_date': ('Data de introdução no consumo', r'data de introdução no consumo|admission date'),
+    'annual_km': ('Quilometragem anual', r'quilometragem anual|annual distance'),
+    'annual_expenses': ('Outras despesas anuais', r'outras despesas anuais|other annual costs'),
+    'fuel_tariff': ('Preço do combustível', r'preço do combustível|fuel price per litre'),
+    'electric_tariff': ('Tarifa de carregamento', r'tarifa de carregamento|charging price'),
+    'resale_1': ('Revenda ao fim de 1 ano', r'revenda ao fim de 1 ano'),
+    'resale_3': ('Revenda ao fim de 3 anos', r'revenda ao fim de 3 anos'),
+    'resale_5': ('Revenda ao fim de 5 anos', r'revenda ao fim de 5 anos'),
 }
 PATTERNS = {key: re.compile(r'\s*(?:' + pattern + r')\s*[:=]\s*(.*?)\s*', re.I)
             for key, (_, pattern) in FIELDS.items()}
 NUMERIC = {'displacement': (1, 30000, 'cm³'), 'power': (1, 2000, 'kW'),
            'co2': (0, 1000, 'g/km'), 'co2_wltp': (0, 1000, 'g/km'), 'co2_nedc': (0, 1000, 'g/km'),
            'seats': (1, 100, ''), 'range_wltp': (1, 2000, 'km'),
-           'consumption': (1, 100, 'kWh/100 km')}
+           'consumption': (1, 100, 'kWh/100 km'), 'fuel_consumption': (0.1, 100, 'L/100 km'),
+           'electric_range': (0, 2000, 'km'), 'annual_km': (0, 100000, 'km'),
+           'fuel_tariff': (0, 20, '€/L'), 'electric_tariff': (0, 20, '€/kWh')}
 
 
 BATTERY_METRICS = {
@@ -76,29 +97,40 @@ def normalize(key, value):
             number = Decimal(match.group(1).replace(',', '.'))
             if 0 < number <= maximum:
                 return f'{number.normalize():f} {unit}'
-    elif key in BUDGET_FIELDS:
+    elif key == 'particles':
+        if value.casefold() == 'sem comprovativo':
+            return 'Sem comprovativo'
+        match = re.fullmatch(r'(\d(?:[.,]\d{1,8})?)\s*g/km', value, re.I)
+        if match:
+            return f"{Decimal(match.group(1).replace(',', '.')).normalize():f} g/km"
+    elif key in (*BUDGET_FIELDS, 'annual_expenses', 'resale_1', 'resale_3', 'resale_5'):
         match = re.fullmatch(r'([0-9]{1,7}(?:[.,][0-9]{1,2})?)(?:\s*(?:€|EUR))?', value, re.I)
         if match:
             return f"{Decimal(match.group(1).replace(',', '.')):.2f} €"
     elif key in NUMERIC:
         lo, hi, unit = NUMERIC[key]
-        match = re.fullmatch(r'(\d{1,5}(?:[.,]\d{1,2})?)(?:\s*' + re.escape(unit) + r')?' if unit
+        match = re.fullmatch(r'(\d{1,6}(?:[.,]\d{1,4})?)(?:\s*' + re.escape(unit) + r')?' if unit
                              else r'(\d{1,3})', value, re.I)
         if match:
             number = float(match.group(1).replace(',', '.'))
             if lo <= number <= hi:
                 return f'{number:g}' + (' ' + unit if unit else '')
-    elif key in ('first_registration', 'portuguese_registration'):
+    elif key in ('first_registration', 'portuguese_registration', 'approval_date', 'dav_deadline'):
         stamp = _date(value)
-        if stamp and day(stamp.isoformat()):
+        if stamp and day(stamp.isoformat(), allow_future=key in ('approval_date', 'dav_deadline')):
             return stamp.isoformat()
-    elif key == 'fuel':
+    elif key in ('fuel', 'thermal_fuel'):
         from eu_market import FUEL_CODES, normalized
         return {'petrol': 'Gasolina', 'diesel': 'Gasóleo', 'electric': 'Elétrico',
                 'hybrid': 'Híbrido', 'plug-in': 'Híbrido plug-in', 'lpg': 'GPL'}.get(FUEL_CODES.get(normalized(value)))
-    elif key == 'previous_country':
+    elif key in ('first_country', 'previous_country'):
+        from fiscal_pt import IUC_COUNTRIES
+        if value.upper() in IUC_COUNTRIES:
+            return value.upper() if value.casefold() not in COUNTRY_NAMES else COUNTRY_NAMES[value.casefold()]
         name = unicodedata.normalize('NFKD', value.casefold()).encode('ascii', 'ignore').decode()
         return COUNTRY_NAMES.get(' '.join(name.split()))
+    elif key in ('co2_cycle', 'weighted_consumption_cycle', 'vehicle_class'):
+        return value.upper() if value.upper() in ({'WLTP', 'NEDC'} if key != 'vehicle_class' else {'M1'}) else None
     elif re.fullmatch(r'[\w */.-]{1,65}', value) and any(c.isalnum() for c in value):
         return ' '.join(value.split())
     return None
@@ -158,12 +190,14 @@ def display(events):
     return rows
 
 
-def import_budget(document_rows, declared_price=None, listings=()):
+def import_budget(document_rows, declared_price=None, listings=(), *, calculated_isv=None, summary=None):
     """Summarize evidence without treating current asking prices as completed sales."""
     evidence = dict(document_rows)
     labels = [FIELDS[key][0] for key in BUDGET_FIELDS]
     if evidence.get(FIELDS['portuguese_registration'][0]) or not (
-        evidence.get(FIELDS['previous_country'][0]) in set(COUNTRIES) - {'Portugal'}
+        (evidence.get(FIELDS['previous_country'][0]) in set(COUNTRIES) - {'Portugal'}
+         or re.fullmatch('[A-Z]{2}', evidence.get(FIELDS['previous_country'][0], '')))
+        or evidence.get(FIELDS['import_status'][0])
         or any(label in evidence for label in labels)
     ):
         return []
@@ -196,6 +230,10 @@ def import_budget(document_rows, declared_price=None, listings=()):
     rows = [(price_label, euros(price) if price is not None else 'Por apurar')]
     values = [price]
     for key, label in zip(BUDGET_FIELDS, labels):
+        if key == 'isv_quote' and calculated_isv is not None:
+            values.append(calculated_isv)
+            rows.append(('ISV calculado · AT', euros(calculated_isv)))
+            continue
         original = evidence.get(label, '')
         normalized = normalize(key, original)
         amount = Decimal(normalized.removesuffix(' €')) if normalized else None
@@ -206,4 +244,6 @@ def import_budget(document_rows, declared_price=None, listings=()):
     if known:
         subtotal = sum(known)
         rows.append(('Total estimado' if len(known) == len(values) else 'Subtotal conhecido', euros(subtotal)))
+    if summary is not None:
+        summary.update(price=price, total=sum(known) if len(known) == len(values) else None)
     return rows

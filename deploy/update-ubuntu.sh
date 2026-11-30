@@ -33,7 +33,7 @@ python_candidate=${CARBOT_PYTHON:-"$venv/bin/python"}
 if ! python_base=$("$python_candidate" -c 'import sys; assert sys.version_info >= (3, 10); print(sys._base_executable)' 2>/dev/null) \
         || [[ $python_base != /* || ! -x $python_base || $python_base == "$venv/"* ]] \
         || ! "$python_base" -m ensurepip --version >/dev/null 2>&1; then
-    echo "A V7 requer Python 3.10 ou mais recente com suporte venv. Define CARBOT_PYTHON com o caminho de um Python compatível." >&2
+    echo "O CarBot requer Python 3.10 ou mais recente com suporte venv. Define CARBOT_PYTHON com o caminho de um Python compatível." >&2
     exit 2
 fi
 if ! command -v tesseract >/dev/null \

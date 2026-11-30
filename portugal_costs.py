@@ -85,17 +85,10 @@ def iuc_scenario(fields, tax_year=None):
     try: first=date.fromisoformat(fields.get('first_registration',''))
     except (TypeError,ValueError): return None
     if not fuel or cc is None or co2 is None or cc%1 or co2%1 or not date(2007,7,1)<=first<=date.today(): return None
-    band=lambda n,limits: sum(n>x for x in limits)
-    cc_band=band(cc,(1250,1750,2500))
-    base=Decimal(('31.77','63.74','127.35','435.84')[cc_band])
-    coeff=Decimal({2007:'1',2008:'1.05',2009:'1.10'}.get(first.year,'1.15'))
-    diesel=Decimal(('5.02','10.07','20.12','68.85')[cc_band]) if fuel=='diesel' else Decimal(0)
-    result={}
-    for cycle,limits in [('NEDC',(120,180,250)),('WLTP',(140,205,260))]:
-        b=band(co2,limits); env=Decimal(('65.15','97.63','212.04','363.25')[b]); extra=Decimal(0)
-        if first>date(2017,1,1) and b>=2: extra=Decimal(('31.77','63.74')[b-2])
-        result[cycle]=((base+env+extra)*coeff+diesel).quantize(Decimal('.01'))
-    return result
+    from fiscal_pt import iuc
+    return {cycle: iuc(year=2026, first=first, country='PT', fuel=fuel,
+                       cc=cc, co2=co2, cycle=cycle)[1] for cycle in ('NEDC', 'WLTP')}
+
 
 def cost_lines(vehicle,provider):
     remote=(provider or {}).get('fields',{}) if (provider or {}).get('status')=='ok' else {}

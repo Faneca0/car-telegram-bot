@@ -1,4 +1,4 @@
-# CarBot V7
+# CarBot V8.1
 
 Bot privado de investigação automóvel. Introduz uma matrícula portuguesa ou VIN no Telegram. O dossiê indica que fontes responderam, as datas disponíveis e o grau de confirmação dos registos. Usa `/pdf` depois de gerar o dossiê para exportar a informação independente. Dados MyCarPlate ficam fora da exportação. O PDF apresenta gráficos próprios para leituras datadas de quilometragem. Os preços anunciados e declarados com datas distintas podem aparecer em gráficos separados quando não há valores incompatíveis na mesma data.
 
@@ -9,18 +9,36 @@ Bot privado de investigação automóvel. Introduz uma matrícula portuguesa ou 
 - `/custo eletrico 15000 | 18 | 0,24 | 0 | 250` estima o custo com os valores indicados pelo utilizador, em km/ano, kWh/100 km, €/kWh, IUC/ano e manutenção/ano.
 - Documentos são opcionais. O PDF é lido localmente e o bot pede confirmação antes de associar campos, quilometragens ou uma medição de bateria. Para SoH, inclui o VIN, a data explícita do teste e o valor percentual explicitamente identificado como medido. Com identidade coincidente, também lê a data explícita da matrícula portuguesa e o país de proveniência quando o rótulo e o país são reconhecidos. A primeira matrícula e o país de fabrico continuam a ser dados distintos. O bot não autentica o documento. `/apagarregistos CONFIRMAR` elimina os registos pessoais e os novos dados técnicos documentais do veículo selecionado.
 
-Com consumo elétrico homologado num documento associado, o dossiê apresenta um cenário automático de energia para 15 000 km elétricos por ano. Configura `CARBOT_ELECTRIC_TARIFF_EUR_KWH` no servidor para incluir os euros. O cenário exclui perdas de carregamento e taxas fixas.
+## Fiscalidade e inteligência financeira
 
-O orçamento de importação aparece automaticamente quando um documento associado indica proveniência estrangeira ou custos orçamentados, sem haver data de matrícula portuguesa associada. Usa o preço pedido já declarado ou um preço recente de anúncio estrangeiro associado por VIN independente, e montantes explicitamente identificados como estimativas. Um imposto por apurar deixa o orçamento em subtotal.
+O painel e o PDF apresentam IUC, ISV, orçamento de importação, energia e projeções a 1, 3 e 5 anos. Depois de gerar o dossiê, podes consultar as estimativas com `/iuc`, `/isv` e `/importacao` na mesma sessão autenticada.
+
+O motor cobre o regime geral dos ligeiros de passageiros M1, com tabelas por exercício de 2025 e 2026. Usa o [Código do IUC](https://info.portaldasfinancas.gov.pt/pt/informacao_fiscal/codigos_tributarios/Cod_download/Documents/IUC.pdf), o [guia de taxas de 2025 da AT](https://info.portaldasfinancas.gov.pt/pt/apoio_contribuinte/Folhetos_informativos/Documents/SFP-Taxas-2025.pdf), o [Código do ISV](https://info-aduaneiro.portaldasfinancas.gov.pt/pt/legislacao_aduaneira/codigos_aduaneiros/Documents/CISV.pdf) e o [Ofício Circulado 25099/2026](https://info-aduaneiro.portaldasfinancas.gov.pt/pt/legislacao_aduaneira/oficios_circulados_doclib/Documents/Oficio-Circulado-25099-2026.pdf). Anos sem tabela verificada ficam por apurar. O orçamento usa estimativas do regime geral e mantém o IVA adicional e outros encargos como valores declarados. O ISV para veículos usados segue a liquidação provisória pela Tabela D. A avaliação individual e as demais isenções dependem da AT.
+
+Nos PDFs associados ao VIN ou matrícula, usa rótulos explícitos para os dados técnicos e para os valores do cenário. Inclui os seguintes campos, conforme aplicável.
+
+- IUC — categoria de homologação M1, primeira matrícula e respetivo país, cilindrada, combustível do motor térmico e CO₂ homologado com o ciclo fiscal NEDC ou WLTP. O cálculo usa a matrícula em PT/UE/EEE para as categorias A e B. A categoria A dispensa CO₂.
+- ISV — país de proveniência UE, condição para ISV (`novo` sem matrícula definitiva ou `usado` com matrícula definitiva comunitária), data de introdução no consumo e, para usados, termo do prazo da DAV. Acrescenta o tipo de propulsão (`combustão`, `híbrido` ou `híbrido plug-in`), autonomia em modo elétrico, norma Euro e, a gasóleo, partículas em g/km ou `sem comprovativo`. O dossiê indica a data de hoje como data do cenário quando não há uma data de introdução no consumo declarada.
+- Orçamento — preço pedido declarado ou anúncio estrangeiro recente associado, transporte orçamentado, legalização orçamentada e IVA adicional e direitos estimados. Indica zero onde houver confirmação de inexistência de encargos. A comparação usa a mediana dos anúncios portugueses elegíveis do catálogo de mercado.
+- Energia — consumo de combustível homologado em L/100 km, consumo elétrico homologado em kWh/100 km, preço do combustível em €/L e tarifa de carregamento em €/kWh. O cenário usa 15 000 km/ano na ausência de quilometragem anual declarada. O preço DGEG só é consultado com a opção de custos e o acesso externo ativos. Para plug-in, indica o ciclo dos consumos ponderados para somar os custos dos dois vetores quando ambos provêm do mesmo ensaio.
+- Projeções — aquisição, energia, IUC e outras despesas anuais declaradas. A revenda estimada para cada horizonte permite calcular o custo líquido. Os horizontes usam preços e IUC constantes, com subtotais sempre que faltam componentes.
+
+### Catálogos técnicos
+
+`CARBOT_ADEME_CATALOGUE` e `CARBOT_IDAE_CATALOGUE` são caminhos opcionais para ficheiros JSON locais preparados a partir dos dados cuja reutilização esteja autorizada. O pacote inclui o leitor. As origens dos dados são [ADEME Car Labelling](https://www.data.gouv.fr/datasets/ademe-car-labelling) e [base de dados IDAE](https://coches.idae.es/base-datos).
+
+O ficheiro tem `schema_version: 1`, `source` (`ADEME` ou `IDAE`), `published_on` (AAAA-MM-DD), `license` e `vehicles`. Cada linha contém `make`, `model`, `approval` (homologação), `variant_version` (tipo/variante/versão), `cycle` (`NEDC` ou `WLTP`) e pelo menos um consumo medido no ensaio, `fuel_consumption` em L/100 km ou `consumption` em kWh/100 km. Inclui apenas linhas com correspondência de homologação verificável. Se os dois catálogos divergirem, o consumo fica por apurar. Os consumos documentais têm prioridade. O leitor não envia identificadores nem usa especificações do catálogo para calcular impostos.
+
+Os testes fiscais comparam resultados com cálculos independentes a partir dos escalões e regras publicados pela AT. Um caso de teste reutiliza os dados técnicos do exemplo de um diesel usado da UE, publicado no [manual de procedimentos da AT](https://info-aduaneiro.portaldasfinancas.gov.pt/pt/destaques/manuais/Documents/Manual_Procedimentos_Simplificado_ISV.pdf), com as tabelas de 2026. O [simulador oficial](https://info.portaldasfinancas.gov.pt/pt/apoio_ao_contribuinte/Cidadaos/Veiculos/Compra/Paginas/default.aspx) exige autenticação para obter simulações atuais.
 
 ## Atualização no Ubuntu
 
 Requer um checkout limpo do GitHub e uma unidade systemd ativa, com `WorkingDirectory` apontado para o checkout e `ExecStart` a executar diretamente o Python do venv indicado. Os caminhos abaixo são exemplos. Em instalações diferentes, confirma a unidade, o diretório e `CAR_DB_PATH` antes da atualização. O script aceita caminhos de venv e SQLite relativos ao checkout. Usa o Python do venv atual, desde que seja 3.10 ou mais recente e tenha suporte para criar venvs. Se necessário, define `CARBOT_PYTHON=/caminho/para/python3.12` na última linha, antes de `bash`. Para uma unidade de sistema, usa `CARBOT_SYSTEMD_SCOPE=system bash -s --` na última linha.
 
 ```sh
-git -C "$HOME/car-telegram-bot" fetch origin codex/carbot-v7 &&
+git -C "$HOME/car-telegram-bot" fetch origin codex/carbot-v8-1 &&
 git -C "$HOME/car-telegram-bot" show FETCH_HEAD:deploy/update-ubuntu.sh |
-  bash -s -- "$HOME/car-telegram-bot" carbot.service codex/carbot-v7 .venv car_reports.db
+  bash -s -- "$HOME/car-telegram-bot" carbot.service codex/carbot-v8-1 .venv car_reports.db
 ```
 
 O script instala os pré-requisitos de sistema se faltarem, valida a revisão e as dependências num diretório separado e mantém o serviço anterior ativo até essa validação terminar. Guarda uma cópia privada da configuração e da base SQLite. Atualiza o catálogo público RappelConso, quando já existe na localização padrão junto à base de dados. Define `CARBOT_REFRESH_CATALOGUE=0` se o servidor estiver configurado para trabalhar sem atualizações externas do catálogo. Depois inicia o serviço com a nova versão e verifica o estado do systemd. Se esta fase falhar, restaura o código, o venv, a base e o catálogo. As cópias ficam em `${XDG_STATE_HOME:-$HOME/.local/state}/carbot/backups`. A verificação local do serviço não é um teste de ponta a ponta ao Telegram.
