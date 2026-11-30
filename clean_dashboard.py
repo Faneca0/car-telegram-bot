@@ -374,8 +374,11 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
         'Resultados declarados nos relatórios associados. Confirma a validade no original.')
     if history.get('battery_rows'):
         add('Bateria · SoH documental', history['battery_rows'], 'Confirma o relatório e o método de medição.')
-    add('Cruzamento da quilometragem', odometer_evidence.reconcile(analysis, history, photos),
-        'Leituras documentais e valores de anúncios têm graus de confirmação diferentes.')
+    public_search_partial = any(source.get('status') == 'partial' for source in (photos, web))
+    add('Cruzamento da quilometragem', odometer_evidence.reconcile(analysis, history, photos, include_latest=True),
+        join('Valores mais recentes entre os registos encontrados. Confirma os documentos no original.',
+             'Os valores anunciados são declarações públicas.',
+             'Pesquisa pública parcial.' if public_search_partial else ''))
     european_market = history.get('european_market') or {}
     add('Comparáveis europeus · anúncios', european_market.get('rows', []), european_market.get('note', ''))
     for title, rows, note in (history.get('mechanical') or {}).get('sections', ()):

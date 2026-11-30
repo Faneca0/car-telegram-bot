@@ -68,6 +68,23 @@ class OdometerEvidenceTests(unittest.TestCase):
         self.assertIn('100 000 km · DEKRA', rows[0][1])
         self.assertIn('120 000 km · HistoVec', rows[0][1])
 
+    def test_latest_conflicts_keep_both_values_even_from_the_same_source(self):
+        analysis = {'odometer_evidence': [document('2024-01-01', 80000),
+                                          document('2024-03-01', 90000),
+                                          document('2024-03-01', 100000)]}
+        photos = {'status': 'ok', 'listings': [
+            {'date': '2024-04-03', 'km': 110000, 'source': 'OLX'},
+            {'date': '2024-04-03', 'km': 120000, 'source': 'Standvirtual'},
+            {'date': '2024-04-02', 'km': 130000, 'source': 'OLX'},
+        ]}
+        rows = dict(reconcile(analysis, {}, photos, today=TODAY, include_latest=True))
+        self.assertEqual(set(rows), {'Última data documental com divergência',
+                                     'Última data de anúncios com divergência'})
+        self.assertEqual(rows['Última data documental com divergência'],
+                         '01/03/2024 · 90 000 km · HistoVec / 01/03/2024 · 100 000 km · HistoVec')
+        self.assertEqual(rows['Última data de anúncios com divergência'],
+                         '03/04/2024 · 110 000 km · OLX / 03/04/2024 · 120 000 km · Standvirtual')
+
     def test_excludes_wrong_identity_unverified_lookup_and_ineligible_records(self):
         analysis = {'odometer_evidence': [
             document('2024-01-01', 130000, identity_matched=False),

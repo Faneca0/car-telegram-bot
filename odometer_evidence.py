@@ -5,12 +5,12 @@ from datetime import date
 from urllib.parse import urlsplit
 
 from listing_history import SITES
+from portugal_history import SOURCE as PT_INSPECTION_SOURCE
 from vin_international import DOMAINS
 
 
-DOCUMENT_SOURCES = {
-    name.casefold(): name for name in ('HistoVec', 'Car-Pass', 'TÜV', 'DEKRA', 'DVSA MOT')
-}
+NAMED_SOURCES = frozenset({'HistoVec', 'Car-Pass', 'TÜV', 'DEKRA', 'DVSA MOT'})
+DOCUMENT_SOURCES = {name.casefold(): name for name in NAMED_SOURCES | {PT_INSPECTION_SOURCE}}
 LISTING_SOURCES = {host: source for host, (source, _) in SITES.items()}
 LISTING_DOMAINS = tuple(domain for domain, kind in DOMAINS.items() if kind == 'Anúncio')
 
@@ -105,31 +105,39 @@ def _detail(day, km, sources):
     return f"{day:%d/%m/%Y} · {km:,}".replace(',', ' ') + ' km · ' + ', '.join(sorted(sources))
 
 
-def reconcile(analysis, history, photos, *, today=None):
+def reconcile(analysis, history, photos, *, today=None, include_latest=False):
     """Return compact evidence rows for the dossier, without assigning a risk score."""
     if history.get('identity_conflict') or any(alert.get('code') == 'IDENTITY_CONFLICT'
                                                for alert in analysis.get('alerts', ())):
         return []
     today = today or date.today()
     documents = _documentary_readings(analysis, history, today)
+    advertised = _advertised_readings(history, photos, today)
+    latest = []
+    if include_latest:
+        if documents:
+            stamp = max(documents)
+            latest.append(_latest_row(stamp, documents[stamp],
+                                      'Última leitura documental', 'Última data documental com divergência'))
+        if advertised:
+            stamp = max(day for day, _ in advertised)
+            readings = {km: sources for (day, km), sources in advertised.items() if day == stamp}
+            if documents or len(readings) > 1:
+                latest.append(_latest_row(stamp, readings, 'Último valor anunciado',
+                                          'Última data de anúncios com divergência'))
     document_days = sorted(documents)
     conflicts = []
     matches = []
     for day in reversed(document_days):
         readings = documents[day]
         sources = set().union(*readings.values())
-        if len(readings) > 1 and len(sources) > 1:
-            extremes = sorted(readings.items())
-            visible = extremes if len(extremes) <= 4 else extremes[:2] + extremes[-2:]
-            details = [_detail(day, km, family) for km, family in visible]
-            if len(visible) < len(readings):
-                details.append(f'{len(readings) - len(visible)} valores adicionais')
-            conflicts.append(('Divergência documental', ' / '.join(details)))
-        elif len(readings) == 1 and len(sources.intersection(DOCUMENT_SOURCES.values())) >= 2:
+        if len(readings) > 1 and (not include_latest or day != document_days[-1]):
+            conflicts.append(('Divergência documental', _readings_detail(day, readings)))
+        elif len(readings) == 1 and len(sources & NAMED_SOURCES) >= 2:
             matches.append(('Coincidência documental', _detail(day, next(iter(readings)), sources)))
 
     indicative = []
-    for (stamp, km), sources in sorted(_advertised_readings(history, photos, today).items(), reverse=True):
+    for (stamp, km), sources in sorted(advertised.items(), reverse=True):
         index = bisect_left(document_days, stamp)
         same_day = index < len(document_days) and document_days[index] == stamp
         # Take the closest earlier reading or a same-day reading. A disputed
@@ -146,4 +154,18 @@ def reconcile(analysis, history, photos, *, today=None):
             indicative.append((label, 'Documento: ' + _detail(prior, doc_km, doc_sources)
                                + ' / Publicação: ' + _detail(stamp, km, sources)))
 
-    return (conflicts + indicative + matches)[:6]
+    return (latest + conflicts + indicative + matches)[:6]
+
+
+def _latest_row(day, readings, single_label, conflict_label):
+    label = single_label if len(readings) == 1 else conflict_label
+    return label, _readings_detail(day, readings)
+
+
+def _readings_detail(day, readings):
+    ordered = sorted(readings.items())
+    visible = ordered if len(ordered) <= 4 else ordered[:2] + ordered[-2:]
+    details = [_detail(day, km, sources) for km, sources in visible]
+    if len(visible) < len(ordered):
+        details.append(f'{len(ordered) - len(visible)} valores adicionais')
+    return ' / '.join(details)

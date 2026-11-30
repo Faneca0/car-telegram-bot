@@ -6,6 +6,7 @@ import clean_dashboard
 import document_specs
 import evidence_report
 import pdf_report
+import portugal_history
 
 VIN = '1HGCM82633A004352'
 
@@ -43,6 +44,29 @@ class EvidenceIntegration(unittest.TestCase):
         self.assertIn('Cruzamento da quilometragem', rendered)
         self.assertIn('Coincidência documental', rendered)
         self.assertIn('Car-Pass, DEKRA', rendered)
+
+    def test_latest_inspection_and_advertised_mileage_stay_separate_in_pdf(self):
+        analysis = {'odometer_evidence': [
+            {'date': '2024-02-04', 'mileage': 64300, 'source': portugal_history.SOURCE,
+             'method': 'pdf_text', 'identity_matched': True},
+            {'date': '2025-04-10', 'mileage': 99000, 'source': 'Utilizador',
+             'method': 'manual', 'identity_matched': True},
+        ]}
+        photos = {'status': 'partial', 'listings': [
+            {'date': '2025-04-02', 'km': 70000, 'source': 'OLX'},
+        ]}
+        blocks = clean_dashboard.independent_pdf_blocks(analysis, {}, photos)
+        section = next(block for block in blocks if block['title'] == 'Cruzamento da quilometragem')
+        self.assertEqual(dict(section['rows']), {
+            'Última leitura documental': '04/02/2024 · 64 300 km · ' + portugal_history.SOURCE,
+            'Último valor anunciado': '02/04/2025 · 70 000 km · OLX',
+        })
+        text = pdf_report.blocks_text(blocks)
+        self.assertIn('Última leitura documental', text)
+        self.assertIn('Último valor anunciado', text)
+        self.assertIn('Pesquisa pública parcial', text)
+        conflict = clean_dashboard.independent_pdf_blocks(analysis, {'identity_conflict': True}, photos)
+        self.assertFalse(any(block['title'] == section['title'] for block in conflict))
 
     def test_european_results_are_present_in_independent_export(self):
         history = {'european_market': {
