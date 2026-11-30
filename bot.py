@@ -641,14 +641,6 @@ async def _report(msg, context, kind, identifier, key):
         history['pt_claims'] = sorted({day for e in stored if e.get('event_type') == portugal_history.CLAIM
                                       and (day := _event_date(e))}, reverse=True)
         declared_profile = (vehicle or {}).get(PROFILE) or {}
-    if kind == 'PLATE' and not history.get('identity_conflict'):
-        history['pt_history_scope'] = [
-            ('Inspeções PT', 'Comprovativo associado' if any(
-                e.get('source') == portugal_history.SOURCE for e in stored)
-                else 'Por confirmar · pede o relatório ao IMT.'),
-            ('Sinistros', 'Datas indicadas em comprovativo associado' if history.get('pt_claims')
-             else 'Por confirmar · pede declaração ou peritagem ao titular do seguro.'),
-        ]
     if not history.get('identity_conflict'):
         for event in stored if kind != 'UK' else []:
             if event.get('event_type') == 'SoH documental':
@@ -759,11 +751,15 @@ async def _report(msg, context, kind, identifier, key):
                 return
             picture = io.BytesIO(png); picture.name = f"carbot_{i}.png"
             caption = f"CarBot · {identifier}" + (f" · {i}/{len(pages)}" if len(pages)>1 else "")
-            links = (history.get('mechanical') or {}).get('links', ())
+            links = list((history.get('mechanical') or {}).get('links', ()))[:5]
+            if kind == 'PLATE' and not history.get('identity_conflict'):
+                links.extend((('Relatório de inspeções · IMT', portugal_history.IMT),
+                              ('Identificar seguradora · ASF', portugal_history.ASF),
+                              ('Documentos do veículo · DUA', portugal_history.DUA)))
             kwargs = {}
             if i == 1 and links:
                 kwargs['reply_markup'] = InlineKeyboardMarkup([
-                    [InlineKeyboardButton(label[:48], url=url)] for label, url in links[:5]
+                    [InlineKeyboardButton(label[:48], url=url)] for label, url in links
                 ])
             await msg.reply_photo(photo=picture, caption=caption, read_timeout=35, write_timeout=35, **kwargs)
         if _session_active(context) and _active(context) == selected:
@@ -1286,21 +1282,6 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("Associar", callback_data=f"save:{token}"), InlineKeyboardButton("Cancelar", callback_data=f"cancel:{token}")]]))
 
 
-async def official_history_cmd(update, context):
-    if not await _allowed(update, context):
-        return
-    await update.effective_message.reply_text(
-        'Seleciona o veículo e envia o DUA para associar matrícula e VIN. '
-        'Pede ao IMT o relatório das inspeções pela matrícula e envia o PDF. '
-        'O titular do seguro pode pedir a declaração de sinistros e partilhar as peritagens autorizadas.',
-        reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton('Documentos do veículo', url=portugal_history.DUA)],
-            [InlineKeyboardButton('Relatório de inspeções · IMT', url=portugal_history.IMT)],
-            [InlineKeyboardButton('Identificar seguradora · ASF', url=portugal_history.ASF)],
-        ]),
-    )
-
-
 async def finance_cmd(update, context):
     if not await _allowed(update, context):
         return
@@ -1466,7 +1447,7 @@ def main():
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("historial", official_history_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))

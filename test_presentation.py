@@ -39,7 +39,9 @@ class Menu(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_no_wall_of_text(self):
         u=await self.make_report()
         u.message.reply_photo.assert_awaited_once(); u.message.reply_text.assert_not_awaited()
-        self.assertNotIn('reply_markup',u.message.reply_photo.call_args.kwargs)
+        buttons = u.message.reply_photo.call_args.kwargs['reply_markup'].inline_keyboard
+        self.assertTrue(any('imt-ip.pt' in row[0].url for row in buttons))
+        self.assertTrue(any('asf.com.pt' in row[0].url for row in buttons))
         self.assertNotIn('report_view',self.ctx.user_data)
     async def test_legacy_buttons_do_not_query(self):
         await self.make_report(); u=self.callback('x'*22)

@@ -122,6 +122,6 @@ O PDF inclui uma medição da elaboração e envio do painel, o número de datas
 
 ## Histórico documental português
 
-Usa /historial para abrir as páginas do IMT, da ASF e dos documentos do veículo. Envia o DUA para associar a matrícula e o VIN pelo fluxo de confirmação existente. O relatório de inspeções do IMT é pedido pela matrícula no portal oficial. O bot lê tabelas explícitas de data e quilometragem, e aceita datas com o rótulo «Data do sinistro» ou «Data do acidente» em declarações de seguro e peritagens. Seleciona o VIN ou a matrícula que consta no PDF e confirma a associação no Telegram.
+O painel de uma matrícula portuguesa tem botões para abrir as páginas do IMT, da ASF e dos documentos do veículo. As leituras e os sinistros associados aparecem automaticamente. Envia o DUA para associar a matrícula e o VIN pelo fluxo de confirmação existente. O relatório de inspeções do IMT é pedido pela matrícula no portal oficial. O bot lê tabelas explícitas de data e quilometragem, e aceita datas com o rótulo «Data do sinistro» ou «Data do acidente» em declarações de seguro e peritagens. Seleciona o VIN ou a matrícula que consta no PDF e confirma a associação no Telegram.
 
 A leitura é conservadora e depende do formato do PDF. A cronologia indica a proveniência documental e as datas extraídas. O bot não autentica o emissor nem reutiliza o VIN protegido do MyCarPlate. A ausência de datas extraídas deixa o histórico de sinistros por apurar.

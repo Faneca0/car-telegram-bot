@@ -314,8 +314,6 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None):
             'Cenário de 15 000 km elétricos/ano, com consumo homologado. Perdas de carregamento e taxas fixas excluídas.')
         add('Orçamento de importação', history.get('import_budget', []),
             'Estimativa a partir do preço pedido e dos montantes dos documentos associados. Confirma o ISV e o IVA aplicáveis com a AT.')
-    add('Histórico documental em Portugal', history.get('pt_history_scope', ()),
-        'Usa /historial para abrir as fontes oficiais.')
     add('Sinistros · documentos associados', [(stamp, 'Data indicada no comprovativo de seguro ou peritagem.')
                                               for stamp in history.get('pt_claims', ())],
         'Confirma o original e os períodos cobertos pela seguradora.')
@@ -525,7 +523,7 @@ def independent_pdf_blocks(analysis, history, photos):
     # absent. Recall matches may have used the provider's make/model.
     independent = {key: history[key] for key in (
         'identity_conflict', 'auction', 'mot', 'vin_web', 'vpic', 'documents',
-        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'pt_claims', 'pt_history_scope', 'european_market', 'finance', 'mechanical',
+        'document_specs', 'battery_rows', 'personal_observations', 'archived_facts', 'import_budget', 'document_inspections', 'pt_claims', 'european_market', 'finance', 'mechanical',
     ) if key in history}
     if history.get('recalls'):
         independent['recalls'] = {key: history['recalls'][key] for key in ('status', 'consulted')
