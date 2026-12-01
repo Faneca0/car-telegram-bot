@@ -24,6 +24,8 @@ def normalized(text):
 def kind(pages):
     for page in pages:
         heading = normalized(' '.join(page.splitlines()[:12]))
+        if re.search(r'\bcertidao (?:permanente (?:d[oe] )?)?(?:registo )?automovel\b', heading):
+            return 'registry'
         if re.search(r'\b(?:relatorio|certidao|ficha) (?:d[aeo]s? )?(?:resultados (?:d[aeo]s? )?)?inspec(?:ao|oes)\b', heading):
             return 'inspection'
         if re.search(r'\b(?:declaracao (?:de )?(?:historial de )?sinistros|relatorio de peritagem)\b', heading):

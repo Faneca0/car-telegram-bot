@@ -1312,6 +1312,9 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     usable = [e for e in events if _event_date(e) and e.get("mileage_kind") == "odometer" and isinstance(e.get("mileage"), int) and not isinstance(e.get("mileage"), bool)]
     doc_evidence=hs.document_candidates(result['full_text'],kind,identifier)
+    if pt_history == 'registry':
+        doc_evidence['mentions'] = []
+        name = 'Certidão automóvel associada'
     if pt_history == 'insurance':
         doc_evidence['mentions'] = []
         dates = portugal_history.claim_dates(result['full_text'])
@@ -1329,16 +1332,18 @@ async def handle_pdf(update: Update, context: ContextTypes.DEFAULT_TYPE):
     specs = document_specs.extract(result['full_text'], kind, identifier, include_conflicts=True)
     if specs:
         doc_evidence['specs'] = specs
-        await _reply(msg, 'Campos técnicos encontrados no documento:\n' + '\n'.join(
+        label = 'Indicações da certidão' if pt_history == 'registry' else 'Campos técnicos encontrados no documento'
+        await _reply(msg, label + ':\n' + '\n'.join(
             f'{document_specs.FIELDS[key][0]} · {value}' for key, value in specs.items()
         ))
     mechanical_events = mechanical_report.evidence_from_document(
-        result['full_text'], document_specs.matches_identity(result['full_text'], kind, identifier),
+        result['full_text'], pt_history != 'registry' and document_specs.matches_identity(result['full_text'], kind, identifier),
     )
     if mechanical_events:
         doc_evidence['mechanical_events'] = mechanical_events
         await _reply(msg, f'{len(mechanical_events)} registos de oficina candidatos. Confirma datas, operações e valores no PDF.')
-    measurement = evidence_report.battery_measurement(result['full_text'], kind, identifier, doc_evidence)
+    measurement = (evidence_report.battery_measurement(result['full_text'], kind, identifier, doc_evidence)
+                   if pt_history != 'registry' else None)
     if measurement:
         doc_evidence['battery_measurement'] = measurement
         await _reply(msg, f"SoH medido indicado no PDF: {measurement['percent']:g}% em {measurement['date']}. Confirma a medição no original antes de associar.")

@@ -65,6 +65,16 @@ FIELDS = {
 }
 CONFLICT = 'Documentos associados divergem'
 
+REGISTRY_FIELDS = {
+    'registry_attachment': ('Penhora indicada', r'penhora'),
+    'registry_title_reservation': ('Reserva de propriedade indicada', r'reserva de propriedade'),
+    'registry_mortgage': ('Hipoteca indicada', r'hipoteca'),
+    'registry_seizure': ('Apreensão indicada', r'apreens[aã]o'),
+    'registry_pending': ('Pedidos pendentes indicados', r'pedidos pendentes'),
+    'registry_theft': ('Anotação de furto ou roubo', r'(?:anota[cç][aã]o de )?furto(?: ou roubo)?|roubo'),
+}
+FIELDS.update(REGISTRY_FIELDS)
+
 PATTERNS = {key: re.compile(r'\s*(?:' + pattern + r')\s*[:=]\s*(.*?)\s*', re.I)
             for key, (_, pattern) in FIELDS.items()}
 NUMERIC = {'displacement': (1, 30000, 'cm³'), 'power': (1, 2000, 'kW'),
@@ -99,6 +109,10 @@ COUNTRY_NAMES = {alias: country for country, aliases in COUNTRIES.items() for al
 
 
 def normalize(key, value):
+    if key in REGISTRY_FIELDS:
+        from portugal_history import normalized
+        return {'sim': 'Sim', 'em vigor': 'Em vigor', 'registada': 'Registada',
+                'registado': 'Registado', 'nao': 'Não'}.get(normalized(value.strip()))
     if key in BATTERY_METRICS:
         maximum, unit = BATTERY_METRICS[key]
         match = re.fullmatch(r'([0-9]{1,4}(?:[.,][0-9]{1,2})?)\s*' + unit, value, re.I)
@@ -170,11 +184,16 @@ def extract(text, kind, identifier, *, include_conflicts=False):
     text = text[:300000]
     if not matches_identity(text, kind, identifier):
         return {}
+    from portugal_history import kind as portuguese_document_kind
+
+    registry = portuguese_document_kind([text]) == 'registry'
     seen = defaultdict(set)
     for line in text.splitlines():
         if len(line) > 125:
             continue
         for key, pattern in PATTERNS.items():
+            if (key in REGISTRY_FIELDS) != registry:
+                continue
             match = pattern.fullmatch(line)
             if match:
                 seen[key].add(normalize(key, match.group(1)))

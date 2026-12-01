@@ -53,3 +53,26 @@ class PortugalHistoryTests(unittest.TestCase):
         self.assertIn('Reprovada', rows[1][1])
         blocks = clean_dashboard.independent_pdf_blocks({}, {'document_inspections': rows}, {})
         self.assertIn('Reprovada', pdf_report.blocks_text(blocks))
+
+    def test_registry_document_extracts_only_identity_matched_allowlisted_values(self):
+        import document_specs
+        lines = ['Certidão permanente do registo automóvel', 'Matrícula: AB-12-CD',
+                 'Penhora: Em vigor', 'Reserva de propriedade: Sim', 'Apreensão: Não',
+                 'Proprietário: Pessoa Teste', 'Código de acesso: segredo',
+                 'Hipoteca: Titular Pessoa Teste']
+        result = self.parse(lines)
+        self.assertEqual(result['pt_history_kind'], 'registry')
+        self.assertEqual(result['events'], [])
+        facts = document_specs.extract(result['full_text'], 'PLATE', 'AB-12-CD')
+        self.assertEqual(facts, {'registry_attachment': 'Em vigor',
+                                'registry_title_reservation': 'Sim', 'registry_seizure': 'Não'})
+        self.assertEqual(document_specs.extract('\n'.join(lines[1:]), 'PLATE', 'AB-12-CD'), {})
+        self.assertEqual(document_specs.extract(result['full_text'], 'PLATE', 'AA-00-AA'), {})
+        rows = document_specs.display([{'event_type': 'Ficha documental: ' + key, 'details': value}
+                                       for key, value in facts.items()])
+        blocks = clean_dashboard.independent_pdf_blocks({}, {'document_specs': rows}, {})
+        text = pdf_report.blocks_text(blocks)
+        self.assertIn('Situação jurídica', text)
+        self.assertIn('Penhora indicada · Em vigor', text)
+        self.assertNotIn('Pessoa Teste', text)
+        self.assertNotIn('segredo', text)
