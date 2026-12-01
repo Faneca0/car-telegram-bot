@@ -267,7 +267,7 @@ def collect(plate):
                 listing_dates.setdefault(link, set()).add(entry['date'])
     origins = {}
     items, mentions = candidates(payloads, p, origins=origins)
-    photos=[]; hashes=set(); verified_hashes=set(); failures=0; checked=0; errors={}; downloaded=0
+    photos=[]; hashes=set(); verified_hashes=set(); failures=0; checked=0; errors={}; downloaded=0; no_match=0
     for url,source in items:
         if len(photos)>=MAX_PHOTOS:
             break
@@ -291,6 +291,8 @@ def collect(plate):
                         photo['published_on'] = next(iter(dates))
                         photo['listing_url'] = linked[0]
                     photos.append(photo)
+            else:
+                no_match+=1
         except Exception as exc:
             failures+=1
             reason=str(exc) if isinstance(exc,ImageFetchError) else type(exc).__name__
@@ -298,7 +300,7 @@ def collect(plate):
     logging.getLogger(__name__).info('Tavily pedidos=%d estados=%s menções=%d candidatos=%d transferidos=%d OCR=%d fotos=%d erros=%s',len(statuses),statuses,mentions,len(items),downloaded,checked,len(photos),errors)
     photos.sort(key=lambda photo: (not photo.get('published_on'), photo.get('published_on') or ''))
     vin_sources = investigation_pt.public_vin_sources(payloads, p)
-    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listings,'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':sorted(vin_sources),'public_vin_sources':{vin:sorted(sources) for vin,sources in vin_sources.items()},'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat(),'attempts':attempts}
+    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listings,'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':sorted(vin_sources),'public_vin_sources':{vin:sorted(sources) for vin,sources in vin_sources.items()},'mentions':mentions,'checked':checked,'no_match':no_match,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat(),'attempts':attempts}
 
 
 def summary(result):

@@ -1,6 +1,6 @@
 """Per-dossier diagnostics. No identifiers, raw responses or persistently stored metrics."""
 
-ERRORS = frozenset(('unavailable', 'invalid_response', 'auth', 'unauthorized', 'rate'))
+ERRORS = frozenset(('unavailable', 'invalid_response', 'auth', 'unauthorized', 'rate', 'timeout', 'communication_error', 'missing_credentials'))
 
 
 def credited(response):
@@ -25,6 +25,27 @@ def dossier_rows(elapsed, analysis, history, photos, *, plate_cached=False, vin_
     ]
     if photos and 'photos' in photos:
         rows.append(('Fotografias com coincidência por OCR', str(len(photos['photos']))))
+    for key, label in (
+        ('search_count', 'Operações de pesquisa pública PT'),
+        ('candidate_count', 'Imagens candidatas selecionadas'),
+        ('downloaded', 'Imagens transferidas'),
+        ('checked', 'Imagens verificadas'),
+        ('no_match', 'Imagens sem matrícula coincidente ou formato aceite'),
+        ('failures', 'Falhas de imagem'),
+    ):
+        count = photos.get(key)
+        if type(count) is int and count >= 0:
+            rows.append((label, str(count)))
+    errors = photos.get('errors')
+    if isinstance(errors, dict):
+        for reason, label in (
+            ('mime', 'tipo de conteúdo'), ('size', 'tamanho'), ('TimeoutError', 'tempo de resposta'),
+            ('UnidentifiedImageError', 'imagem ilegível'), ('OCRTimeout', 'tempo limite de OCR'),
+            ('TesseractNotFoundError', 'Tesseract ausente'),
+        ):
+            count = errors.get(reason)
+            if type(count) is int and count > 0:
+                rows.append(('Falhas de imagem · ' + label, str(count)))
     attempts = []
     for label, result, cached in sources:
         if cached and result:

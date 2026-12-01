@@ -40,3 +40,19 @@ da pesquisa no PDF e, se disponíveis, os resultados independentes. Para
 diagnóstico em produção, conserva o relatório anterior e compara as fontes,
 tempos, créditos devolvidos e figuras. A ausência de registos numa fonte
 consultada não prova ausência de histórico.
+
+## Diagnóstico das fotografias
+
+Uma exceção do coletor português passa a manter o estado de indisponibilidade.
+Antes podia transformar-se num estado «ok» apenas porque a configuração
+indicava que o conector estava ativo. A medição do PDF mostra operações PT,
+candidatas selecionadas, transferências, verificações, rejeições e falhas
+utilizando contagens e categorias fixas. A classificação «sem matrícula
+coincidente ou formato aceite» é agregada porque ambas as situações podem
+produzir uma resposta vazia do verificador. As mensagens originais e URLs
+não são incluídas na medição.
+
+O teste de regressão reproduz o percurso de diagnóstico. A validação com
+o relatório real de 69-MV-07 continua bloqueada até observar a resposta
+do processo em produção. Não se mediram créditos ou tempo reais nem se
+executaram consultas a outros veículos neste ambiente.

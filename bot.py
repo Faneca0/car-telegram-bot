@@ -537,7 +537,7 @@ async def _research_plate(context, selected, *, run_metrics=None):
         result=await asyncio.to_thread(vehicle_photos.collect,selected[1])
     except Exception as exc:
         logger.warning('Pesquisa pública indisponível: %s',type(exc).__name__)
-        return {}
+        return {'status': 'unavailable'}
     if _session_active(context) and _active(context)==selected and context.user_data.get('plate_research_cache') is cache:
         # Complete and partial results can carry valuable independent evidence;
         # pure failures never replace a valid result or suppress the next retry.
@@ -597,7 +597,8 @@ async def _report(msg, context, kind, identifier, key):
             elif not conflict and not vin:
                 vin=public_vin
         if kind == 'PLATE' and owner and not photos:
-            photos = {'status': vehicle_photos.configuration_status()}
+            status = vehicle_photos.configuration_status()
+            photos = {'status': 'unavailable' if status == 'ok' else status}
         cache_key = (kind, identifier, vin, make, model, conflict, owner)
         now=time.monotonic()
         memo=context.user_data.get('vin_research_cache') or {}

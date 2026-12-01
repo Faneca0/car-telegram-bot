@@ -21,3 +21,15 @@ class ResearchMetrics(unittest.TestCase):
         fresh = dict(dossier_rows(3.5, {}, history, photos))
         self.assertEqual(fresh['Créditos Tavily comunicados nesta consulta'], '2')
         self.assertEqual(fresh['Operações Tavily sem confirmação de créditos'], '1')
+
+    def test_photo_pipeline_reports_only_fixed_counts_and_reasons(self):
+        rows = dict(dossier_rows(1, {}, {}, {
+            'photos': [], 'search_count': 4, 'candidate_count': 3, 'downloaded': 2,
+            'checked': 1, 'no_match': 1, 'failures': 2,
+            'errors': {'mime': 1, 'private response text': 1},
+        }))
+        self.assertEqual(rows['Imagens candidatas selecionadas'], '3')
+        self.assertEqual(rows['Imagens transferidas'], '2')
+        self.assertEqual(rows['Imagens verificadas'], '1')
+        self.assertEqual(rows['Falhas de imagem · tipo de conteúdo'], '1')
+        self.assertNotIn('private response text', str(rows))
