@@ -73,11 +73,15 @@ def search(variant, strategy='general'):
     p=plate_value(variant)
     queries={
         'general': (f'"{variant}"', []),
-        'listings': (f'"{variant}" (venda carro moto OR sinistrado OR salvado)', ['standvirtual.com','olx.pt','custojusto.pt']),
-        'auctions': (f'"{variant}" (leilão OR salvado OR sinistrado OR "perda total") Portugal', []),
+        'listings': (f'"{variant}" venda carro moto', ['standvirtual.com','olx.pt','custojusto.pt']),
+        'auctions': (f'"{variant}" leilão salvado veículo Portugal', []),
         'specifications': (f'"{variant}" matrícula marca modelo cilindrada', ['standvirtual.com','olx.pt','custojusto.pt']),
     }
     query,domains=queries[strategy]
+    if strategy == 'listings':
+        query = f'"{variant}" (venda carro moto OR sinistrado OR salvado)'
+    elif strategy == 'auctions':
+        query = f'"{variant}" (leilão OR salvado OR sinistrado OR "perda total") Portugal'
     if not enabled():
         return 'disabled', {}
     if not reserve_credit():
