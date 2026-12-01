@@ -47,6 +47,7 @@ import sqlite3
 import vehicle_photos
 import listing_history
 import investigation_pt
+import purchase_tools
 import purchase_intel
 import assisted_history
 import clean_dashboard
@@ -117,7 +118,7 @@ async def _authorized(update):
 def _lock_session(context):
     # Mantém os históricos persistentes e o limite de tentativas de login.
     for key in ("auth_last_activity", "auth_wait_until", "active_vehicle",
-                "extra_context", "pending", "ai_opt_in", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "public_query_baselines", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
+                "extra_context", "pending", "ai_opt_in", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "public_query_baselines", "purchase_comparisons", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
         context.user_data.pop(key, None)
 
 
@@ -847,8 +848,18 @@ async def _report(msg, context, kind, identifier, key):
                 'note': 'Tempo a partir da elaboração do dossiê até ao envio do painel. O consumo indica apenas créditos comunicados pela Tavily. A associação real das fotografias requer confirmação.',
             })
             export_text = "Conteúdo exportável das fontes independentes e dos teus documentos.\n\n" + pdf_report.blocks_text(pdf_blocks)
+            safe_blocks = pdf_blocks if protected else clean_dashboard.independent_pdf_blocks(result, history, photos)
+            created = time.monotonic()
+            comparisons = context.user_data.setdefault('purchase_comparisons', {})
+            comparisons.pop(selected[2], None)
+            if not history.get('identity_conflict') and not any(
+                    alert.get('code') == 'IDENTITY_CONFLICT' for alert in result.get('alerts', ())):
+                comparisons[selected[2]] = (selected[1], created, purchase_tools.comparison_facts(safe_blocks))
+                while len(comparisons) > 3:
+                    comparisons.pop(next(iter(comparisons)))
             context.user_data['pdf_snapshot'] = {
-                'selected': selected, 'created': time.monotonic(),
+                'selected': selected, 'created': created,
+                'workshop': purchase_tools.workshop_blocks(safe_blocks),
                 'report': export_text, 'pages': export_pages, 'photos': export_photos,
                 'finance': history.get('finance', {}),
                 'prices': pdf_report.chart_series(pdf_blocks, 'price'),
@@ -918,7 +929,7 @@ async def invite_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def new_cmd(update, context):
     if await _allowed(update, context):
-        for key in ("active_vehicle", "extra_context", "pending", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "public_query_baselines", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
+        for key in ("active_vehicle", "extra_context", "pending", "declared_specs", "plate_lookup_session", "pdf_snapshot", "report_view", "history_session", "photo_search_session", "public_query_baselines", "purchase_comparisons", "plate_research_cache", "vin_research_cache", "visual_research_cache", "user_visual_session"):
             context.user_data.pop(key, None)
         await _reply(update.message, "Seleção e notas limpas. O histórico persistente não foi eliminado. Envia outro VIN ou matrícula.")
 
@@ -1074,6 +1085,7 @@ async def delete_observations_cmd(update,context):
     count=await _db(purchase_intel.delete_observations,selected[2])
     context.user_data.get('public_query_baselines', {}).pop(selected[2], None)
     context.user_data.pop('pdf_snapshot', None)
+    context.user_data.get('purchase_comparisons', {}).pop(selected[2], None)
     await _reply(update.effective_message,f'{count} registos pessoais, dados técnicos documentais e elementos do arquivo adicional apagados.')
 
 
@@ -1392,6 +1404,40 @@ async def pdf_cmd(update, context):
         await update.message.reply_document(document=io.BytesIO(data), filename=pdf_report.filename(selected[1]))
 
 
+async def compare_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    now = time.monotonic()
+    reports = [(identifier, facts) for identifier, created, facts
+               in context.user_data.get('purchase_comparisons', {}).values()
+               if now - created < PENDING_TTL]
+    if len(reports) < 2:
+        await _reply(update.message, 'Consulta pelo menos dois veículos nesta sessão antes de usar /comparar.')
+        return
+    await _reply(update.message, purchase_tools.comparison_text(reports))
+
+
+async def workshop_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    selected = _active(context)
+    snapshot = context.user_data.get('pdf_snapshot') or {}
+    blocks = snapshot.get('workshop', ())
+    if (not selected or snapshot.get('selected') != selected
+            or selected[2] != _record_key(update.effective_user.id, *selected[:2])
+            or time.monotonic() - snapshot.get('created', 0) >= PENDING_TTL or not blocks):
+        await _reply(update.message, 'Gera um dossiê com verificações independentes antes de usar /oficina.')
+        return
+    try:
+        data = await asyncio.to_thread(pdf_report.render_pdf, selected[1],
+                                       pdf_report.blocks_text(blocks))
+    except (ValueError, OSError, ImportError):
+        await _reply(update.message, 'Ficha de oficina indisponível. Tenta novamente após gerar o dossiê.')
+        return
+    if _session_active(context) and _active(context) == selected:
+        await update.message.reply_document(document=io.BytesIO(data), filename='carbot-oficina.pdf')
+
+
 async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     if not query:
@@ -1517,7 +1563,7 @@ def main():
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("comparar", compare_cmd), ("oficina", workshop_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))
