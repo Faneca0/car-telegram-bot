@@ -1,0 +1,10 @@
+[Unit]
+Description=Manutenção semanal de dados do CarBot
+
+[Timer]
+OnCalendar=Sun *-*-* 04:00:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

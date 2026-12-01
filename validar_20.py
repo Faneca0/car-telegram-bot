@@ -106,6 +106,9 @@ def paired(before, after):
                     raise ValueError('Métrica operacional fora do intervalo.')
                 values.append(value)
             metrics[column] = (len(values), sum(values) / len(values) if column == 'tempo_segundos' and values else sum(values))
+            if column == 'tempo_segundos':
+                rank = (95 * len(values) + 99) // 100
+                metrics['tempo_p95_segundos'] = (len(values), sorted(values)[rank - 1] if values else 0)
         summary.append((stats, metrics))
     return len(current), summary
 
@@ -142,7 +145,7 @@ def main():
         except ValueError as error:
             raise SystemExit(str(error)) from None
         print(f'Casos autorizados emparelhados: {count}')
-        for version, (stats, metrics) in zip(('Anterior', 'V7'), summary):
+        for version, (stats, metrics) in zip(('Anterior', 'Atual'), summary):
             print(version)
             for field, values in stats.items():
                 reference, found, correct = (values[key] for key in ('referencia', 'encontrado', 'correto'))

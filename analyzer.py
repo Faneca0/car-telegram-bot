@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import re
+import time
 import unicodedata
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,7 @@ logger = logging.getLogger(__name__)
 MAX_PDF_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_PAGES = 100
+MAX_PDF_OCR_SECONDS = 45
 MAX_TEXT = 300_000
 MAX_AI_TEXT = 50_000
 MAX_EVENTS = 10_000
@@ -221,6 +223,8 @@ def parse_pdf_detailed(file_path: str, *, enable_ocr: bool = True, force_ocr: bo
         digest = hashlib.sha256(data).hexdigest()
         events, texts, methods, issues = [], [], [], []
         chars = 0
+        ocr_elapsed = 0.0
+        ocr_limit_reported = False
         for index, page in enumerate(reader.pages):
             text = ""
             method = "pdf_text"
@@ -229,7 +233,12 @@ def parse_pdf_detailed(file_path: str, *, enable_ocr: bool = True, force_ocr: bo
             except Exception:
                 issues.append(f"Página {index + 1}: falha na extração de texto.")
             if force_ocr or len(text.strip()) < 40:
-                if enable_ocr:
+                if enable_ocr and ocr_elapsed >= MAX_PDF_OCR_SECONDS:
+                    if not ocr_limit_reported:
+                        issues.append('Limite de tempo do OCR atingido. O texto legível continua a ser analisado.')
+                        ocr_limit_reported = True
+                elif enable_ocr:
+                    started = time.monotonic()
                     try:
                         ocr = _ocr_page(data, index, ocr_language)
                         if ocr.strip():
@@ -239,6 +248,8 @@ def parse_pdf_detailed(file_path: str, *, enable_ocr: bool = True, force_ocr: bo
                             issues.append(f"Página {index + 1}: OCR sem texto legível.")
                     except DocumentError as exc:
                         issues.append(str(exc))
+                    finally:
+                        ocr_elapsed += time.monotonic() - started
                 else:
                     issues.append(f"Página {index + 1}: texto insuficiente e OCR desativado.")
             chars += len(text)

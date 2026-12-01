@@ -1,0 +1,11 @@
+[Unit]
+Description=Manutenção de dados do CarBot
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/car_bot
+Environment=CAR_DB_PATH=car_reports.db
+Environment=CONNECTORS_ALLOW_EXTERNAL=1
+ExecStart=%h/car_bot/venv312/bin/python -m maintenance_job car_reports.db %h/.local/state/carbot/periodic --refresh-recalls
+TimeoutStartSec=10min
+UMask=0077
