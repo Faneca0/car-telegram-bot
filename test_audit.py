@@ -136,8 +136,17 @@ class Flow(unittest.IsolatedAsyncioTestCase):
             p.start(); self.addCleanup(p.stop)
         db.init_db(); self.ctx=NS(user_data={'auth_last_activity':time.monotonic()},args=[])
     def update(self,text,uid=1):
-        msg=NS(text=text,reply_text=AsyncMock(),reply_photo=AsyncMock(),delete=AsyncMock()); return NS(message=msg,effective_message=msg,effective_user=NS(id=uid),effective_chat=NS(type='private'),callback_query=None)
+        msg=NS(text=text,reply_text=AsyncMock(),reply_photo=AsyncMock(), reply_document=AsyncMock(),delete=AsyncMock()); return NS(message=msg,effective_message=msg,effective_user=NS(id=uid),effective_chat=NS(type='private'),callback_query=None)
     def replies(self,u): return '\n'.join(x.args[0] for x in u.message.reply_text.await_args_list)
+    async def test_plate_sends_the_panel_before_the_automatic_pdf(self):
+        update = self.update(PLATE)
+        order = []
+        update.message.reply_photo.side_effect = lambda **_: order.append('panel')
+        update.message.reply_document.side_effect = lambda **_: order.append('pdf')
+        await bot.handle_text(update, self.ctx)
+        self.assertEqual(order, ['panel', 'pdf'])
+        self.assertTrue(update.message.reply_document.await_args.kwargs['document'].getvalue().startswith(b'%PDF'))
+
     async def test_plate_profile_repeat(self):
         u=self.update(PLATE); await bot.handle_text(u,self.ctx); u.message.reply_photo.assert_awaited_once(); u.message.reply_text.assert_not_awaited()
         with patch('automatic_report.estimate_market',return_value={'found':True,'low':7990,'median':8300,'high':9980,'comps':5,'rough':True}) as market, patch('automatic_report._recall_summary',return_value='Campanhas teste'):

@@ -263,7 +263,7 @@ class TelegramMechanicalFlow(IsolatedAsyncioTestCase):
             for name, value in dict(make='Toyota', model='Yaris', fuel='Gasolina', variant_version='KSP211',
                                     displacement='998 cm³', first_registration='2021-06-10').items():
                 database.add_event(key, None, 'Ficha documental: ' + name, None, 'CoC', value)
-            msg = SimpleNamespace(reply_photo=AsyncMock(), reply_text=AsyncMock())
+            msg = SimpleNamespace(reply_photo=AsyncMock(), reply_document=AsyncMock(), reply_text=AsyncMock())
             context = SimpleNamespace(user_data={'active_vehicle': ('PLATE', plate, key),
                                                  'auth_last_activity': time.monotonic()})
             protected = {'status': 'ok', 'fields': {'make': 'MarcaProtegidaTeste', 'model': 'ModeloProtegidoTeste'}}

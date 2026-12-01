@@ -19,7 +19,7 @@ from datetime import date
 from pathlib import Path
 
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.error import BadRequest
+from telegram.error import BadRequest, TelegramError
 from telegram.ext import (
     Application, CommandHandler, MessageHandler, CallbackQueryHandler,
     filters, ContextTypes,
@@ -872,6 +872,10 @@ async def _report(msg, context, kind, identifier, key):
     except Exception as exc:
         logger.warning("Dossiê visual indisponível: %s", type(exc).__name__)
         await _reply(msg, "Não foi possível enviar o painel. Usa /relatorio para repetir.")
+        return
+    snapshot = context.user_data.get('pdf_snapshot')
+    if snapshot and snapshot['selected'] == selected:
+        await _send_pdf_snapshot(msg, context, selected, snapshot)
 
 
 async def _save_profile(context, selected, profile):
@@ -1397,15 +1401,23 @@ async def pdf_cmd(update, context):
             or time.monotonic() - snapshot.get('created', 0) >= PENDING_TTL):
         await _reply(update.message, 'Usa /relatorio para gerar um dossiê antes de exportar o PDF.')
         return
+    await _send_pdf_snapshot(update.message, context, selected, snapshot)
+
+
+async def _send_pdf_snapshot(message, context, selected, snapshot):
+    if not _session_active(context) or _active(context) != selected:
+        return
     try:
         data = await asyncio.to_thread(pdf_report.render_pdf, selected[1], snapshot['report'], snapshot['pages'],
                                        photos=snapshot.get('photos', ()), prices=snapshot.get('prices', ()),
                                        mileage=snapshot.get('mileage', ()))
-    except (ValueError, OSError, ImportError):
-        await _reply(update.message, 'Exportação PDF indisponível. Tenta novamente após gerar o relatório.')
-        return
-    if _session_active(context) and _active(context) == selected:
-        await update.message.reply_document(document=io.BytesIO(data), filename=pdf_report.filename(selected[1]))
+        if _session_active(context) and _active(context) == selected:
+            await message.reply_document(document=io.BytesIO(data), filename=pdf_report.filename(selected[1]),
+                                         read_timeout=35, write_timeout=60)
+    except (ValueError, OSError, ImportError, TelegramError) as exc:
+        logger.warning('Envio do PDF indisponível: %s', type(exc).__name__)
+        if _session_active(context) and _active(context) == selected:
+            await _reply(message, 'Não foi possível enviar o PDF. Usa /pdf para repetir o envio.')
 
 
 async def status_cmd(update, context):
