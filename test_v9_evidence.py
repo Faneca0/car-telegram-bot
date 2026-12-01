@@ -59,7 +59,8 @@ class V9InstallerTests(TestCase):
             def run(*cmd):
                 return subprocess.check_output(cmd, cwd=repo, stderr=subprocess.STDOUT, text=True).strip()
 
-            run('git', 'init', '-q', '-b', 'production')
+            run('git', 'init', '-q')
+            run('git', 'symbolic-ref', 'HEAD', 'refs/heads/production')
             run('git', 'config', 'user.name', 'Test')
             run('git', 'config', 'user.email', 'test@example.test')
             (repo / 'base').write_text('base')
