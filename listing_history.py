@@ -21,7 +21,7 @@ SALVAGE_STATUS = re.compile(
     r'(?im)^[ \t]*(?:estado(?: do ve[ií]culo)?|condi[cç][aã]o(?: do ve[ií]culo)?)'
     r'[ \t]*[:=][ \t]*(sinistrad[oa]|salvado|perda total)[ \t]*$'
 )
-TOTAL_LOSS = re.compile(r'(?im)^[ \t]*perda total[ \t]*[:=][ \t]*sim[ \t]*$')
+TOTAL_LOSS = re.compile(r'(?im)^[ \t]*perda total[ \t]*[:=][ \t]*(sim|n[aã]o)[ \t]*$')
 KM = re.compile(r'(?<!\w)(?:quilometragem|quilómetros|quilometros|kilometragem|odómetro|odometro)\s*[:=]?\s*(' + NUM + r')\s*km\b', re.I)
 ANY_PRICE = re.compile(r'(?<![\w.,])(' + NUM + r')(?:[,.]00)?\s*(?:€|EUR)(?!\w)', re.I)
 ANY_KM = re.compile(r'(?<![\w.,])(' + NUM + r')\s*km\b', re.I)
@@ -146,17 +146,24 @@ def extract(payloads, plate):
                 d = published(block)
                 damage = {value.casefold() for value in DAMAGE.findall(block)}
                 status = {value.casefold() for value in SALVAGE_STATUS.findall(block)}
-                if TOTAL_LOSS.search(block):
+                flags = {value.casefold() for value in TOTAL_LOSS.findall(block)}
+                if flags == {'sim'}:
                     status.add('perda total')
+                elif flags:
+                    status.discard('perda total')
+                total_loss = 'perda total' in status and (len(status) == 1 or flags == {'sim'})
                 if not damage and len(status) == 1:
                     damage = status
                 if re.search(r'\b(?:sem (?:danos|sinistros)|n[aã]o (?:teve|tem|sofreu|foi)|exemplo|comparação)\b', block, re.I):
                     damage.clear()
-                if price is None and km is None and len(damage) != 1:
+                    total_loss = False
+                if price is None and km is None and len(damage) != 1 and not total_loss:
                     continue
                 item = {'source':src[0], 'price':price, 'km':km, 'date':d}
                 if len(damage) == 1:
                     item['damage'] = damage.pop()
+                if total_loss and item.get('damage') != 'perda total':
+                    item['loss'] = 'perda total'
                 if src[1] in records and records[src[1]] != item:
                     records.pop(src[1]); conflicted.add(src[1]); break
                 records[src[1]] = item
@@ -166,7 +173,7 @@ def extract(payloads, plate):
         distinct = {}
         for key, _ in group:
             item = records[key]
-            fingerprint = tuple(item.get(field) for field in ('date', 'km', 'price', 'damage'))
+            fingerprint = tuple(item.get(field) for field in ('date', 'km', 'price', 'damage', 'loss'))
             distinct.setdefault(fingerprint, []).append(key)
         for keys in distinct.values():
             keys = sorted(keys)

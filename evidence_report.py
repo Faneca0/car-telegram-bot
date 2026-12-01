@@ -125,7 +125,7 @@ def damage_checks(history, photos):
             add('Pesquisa pública por VIN', (record.get('damage'),))
     if photos.get('status') in ('ok', 'partial'):
         for listing in photos.get('listings', ()):
-            add('Anúncios por matrícula', (listing.get('damage'),))
+            add('Anúncios por matrícula', (listing.get('damage'), listing.get('loss')))
     return [(DAMAGE_CHECKS[key][0] + ' · declaração',
              ', '.join(sorted(sources)) + '. ' + DAMAGE_CHECKS[key][1])
             for key, sources in sorted(findings.items())]
@@ -223,9 +223,10 @@ def accident_history(history, photos):
                 advertisements.append((stamp, record))
     if photos.get('status') in ('ok', 'partial'):
         for item in photos.get('listings', ()):
-            if item.get('damage'):
+            declared = [clean(item[key], 80) for key in ('damage', 'loss') if item.get(key)]
+            if declared:
                 events.append((day(item.get('date')) or '', 'Dano declarado · anúncio por matrícula',
-                               f"{clean(item.get('source'), 60)} · {clean(item['damage'], 80)}"))
+                               ' · '.join(filter(None, (clean(item.get('source'), 60), *declared)))))
     rows = [(label, ' · '.join(filter(None, (stamp, detail))))
             for stamp, label, detail in sorted(set(events), reverse=True)[:8]]
     later = [item for item in advertisements if any(anchor < item[0] for anchor in anchors)]

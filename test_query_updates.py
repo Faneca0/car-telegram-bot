@@ -96,3 +96,16 @@ class QueryUpdates(TestCase):
                      'Matrícula: XX-11-QQ\nEstado: Salvado'):
             payload = {'results': [{'url': url, 'content': 'Matrícula: AB-12-CD\n' + text}]}
             self.assertEqual(listing_history.extract([payload], 'AB-12-CD'), [])
+
+    def test_loss_and_damage_are_preserved_together(self):
+        import evidence_report
+        import listing_history
+        url = 'https://www.olx.pt/d/anuncio/viatura-sinistrada'
+        base = 'Matrícula: AB-12-CD\nDano principal: Frontal\nPerda total: Sim'
+        for extra, expected in [('', True), ('\nPerda total: Não', False)]:
+            payload = {'results': [{'url': url, 'content': base + extra}]}
+            rows = listing_history.extract([payload], 'AB-12-CD')
+            self.assertEqual(rows[0]['damage'], 'frontal')
+            self.assertEqual(rows[0].get('loss') == 'perda total', expected)
+            review = evidence_report.assessment({}, {}, {'status': 'ok', 'listings': rows})
+            self.assertEqual('perda total' in str(review['accident_history']), expected)
