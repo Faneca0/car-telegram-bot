@@ -11,6 +11,10 @@ CLAIM = 'Sinistro · documento associado'
 MILEAGE = r'(\d{1,3}(?:[ .\u00a0\u202f]\d{3}){1,2}|\d{1,7})'
 STAMP = r'(\d{4}-\d{2}-\d{2}|\d{2}[/-]\d{2}[/-]\d{4})'
 
+RESULTS = {'aprovado': 'Aprovada', 'aprovada': 'Aprovada',
+           'reprovado': 'Reprovada', 'reprovada': 'Reprovada'}
+RESULT_PATTERN = '(' + '|'.join(RESULTS) + ')'
+
 
 def normalized(text):
     return ''.join(ch for ch in unicodedata.normalize('NFD', text.casefold())
@@ -41,6 +45,7 @@ def identity(text):
 
 def readings(pages, digest, methods, doc_kind):
     from analyzer import _date, _mileage
+    from foreign_history import INSPECTION_TYPE
     if doc_kind != 'inspection':
         return []
     vehicle = identity('\n'.join(pages))
@@ -51,29 +56,37 @@ def readings(pages, digest, methods, doc_kind):
         in_table = False
         lines = normalized(page).splitlines()
         observations = []
+        result_column = False
         for line in lines:
-            match = re.fullmatch(r'\s*' + STAMP + r'[ |;\t]+' + MILEAGE + r'\s*(?:km)?\s*', line)
-            if re.search(r'\bdata\b.{0,48}\b(?:quilometragem|odometro|km)\b', line):
+            header = re.search(r'\bdata\b.{0,48}\b(?:quilometragem|odometro|km)\b', line)
+            if header:
                 in_table = True
+                result_column = bool(re.search(r'\bresultado\b', line[header.end():]))
                 continue
+            suffix = r'(?:[ |;\t]+' + RESULT_PATTERN + r')?' if result_column else ''
+            match = re.fullmatch(r'\s*' + STAMP + r'[ |;\t]+' + MILEAGE + r'(?:\s*km)?' + suffix + r'\s*', line)
             if not match:
                 in_table = False
                 continue
             if in_table:
-                observations.append(match.groups())
+                observations.append((*match.groups(), None)[:3])
         if not observations:
             dates = {match[1] for line in lines if (match := re.fullmatch(
                 r'\s*data da inspecao\s*[:=]\s*' + STAMP + r'\s*', line))}
             distances = {match[1] for line in lines if (match := re.fullmatch(
                 r'\s*(?:odometro|quilometragem)\s*[:=]\s*' + MILEAGE + r'\s*(?:km)?\s*', line))}
             if len(dates) == len(distances) == 1:
-                observations.append((dates.pop(), distances.pop()))
-        for raw_date, raw_km in observations:
+                outcomes = {match[1] for line in lines if (match := re.fullmatch(
+                    r'\s*resultado(?: da inspecao)?\s*[:=]\s*' + RESULT_PATTERN + r'\s*', line))}
+                observations.append((dates.pop(), distances.pop(),
+                                     next(iter(outcomes)) if len(outcomes) == 1 else None))
+        for raw_date, raw_km, raw_result in observations:
             stamp = _date(raw_date)
             km = _mileage(re.sub(r'\s', '', raw_km), 'km')
             if stamp and date(1900, 1, 1) <= stamp <= date.today() and km is not None:
                 rows.append(dict(vehicle, date=stamp.isoformat(), mileage=km, mileage_kind='odometer',
-                                 unit='km', source=SOURCE, source_hash=digest, type='Inspeção periódica',
+                                 unit='km', source=SOURCE, source_hash=digest,
+                                 type=INSPECTION_TYPE + RESULTS[raw_result] if raw_result else 'Inspeção periódica',
                                  page=page_number, method=method, verified=False))
     return rows
 

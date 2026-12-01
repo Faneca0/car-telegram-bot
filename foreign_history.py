@@ -157,7 +157,9 @@ def inspection_readings(pages, digest, methods, source):
 
 
 def inspection_label(event):
-    if event.get('source') not in INSPECTORS:
+    from portugal_history import SOURCE as PT_INSPECTION_SOURCE
+
+    if event.get('source') not in INSPECTORS and event.get('source') != PT_INSPECTION_SOURCE:
         return None
     event_type = event.get('event_type') or event.get('type') or ''
     outcome = event_type.removeprefix(INSPECTION_TYPE)

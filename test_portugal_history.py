@@ -41,3 +41,15 @@ class PortugalHistoryTests(unittest.TestCase):
     def test_dated_claim_reaches_independent_pdf(self):
         blocks = clean_dashboard.independent_pdf_blocks({}, {'pt_claims': ['2025-01-10']}, {})
         self.assertIn('2025-01-10', pdf_report.blocks_text(blocks))
+
+    def test_explicit_approval_and_rejection_reach_the_independent_pdf(self):
+        from foreign_history import inspection_rows
+        result = self.parse(['Certidão de inspeções técnicas', 'Matrícula: AB-12-CD',
+                             'Data | Quilometragem | Resultado',
+                             '11/09/2024 | 95 310 km | Reprovado',
+                             '18/09/2024 | 95 400 km | Aprovado'])
+        rows = inspection_rows(result['events'])
+        self.assertIn('Aprovada', rows[0][1])
+        self.assertIn('Reprovada', rows[1][1])
+        blocks = clean_dashboard.independent_pdf_blocks({}, {'document_inspections': rows}, {})
+        self.assertIn('Reprovada', pdf_report.blocks_text(blocks))
