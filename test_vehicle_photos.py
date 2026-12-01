@@ -74,4 +74,19 @@ class PhotosTests(unittest.TestCase):
         with patch.object(vp,'enabled',return_value=True), patch.object(vp,'reserve_credit',return_value=False), patch.object(vp.requests,'Session') as s:
             self.assertEqual(vp.search('AL31EP')[0],'quota'); s.assert_not_called()
 
+    def test_history_keeps_only_dates_from_matching_listing_pages(self):
+        image = 'https://cdn.example.com/car.jpg'
+        listing = 'https://www.olx.pt/d/anuncio/car'
+        payload = {'results': [{'url': listing,
+                               'content': 'Matrícula: AL-31-EP\nPreço: 5000 €\nPublicado em: 2024-01-03',
+                               'images': [image]}], 'images': [image]}
+        with patch.object(vp, 'search', return_value=('ok', payload)), \
+             patch.object(vp, 'download_image', return_value=b'image'), \
+             patch.object(vp, 'verify_image', return_value=b'verified'):
+            result = vp.collect('AL31EP')
+        self.assertEqual(len(result['photos']), 1)
+        self.assertEqual(result['photos'][0]['published_on'], '2024-01-03')
+        self.assertEqual(result['photos'][0]['listing_url'], 'https://olx.pt/d/anuncio/car')
+
+
 if __name__=='__main__': unittest.main()

@@ -198,15 +198,19 @@ def verify_image(data, plate):
     return buf.getvalue()
 
 
-def candidates(payloads, plate):
+def candidates(payloads, plate, *, origins=None):
     seen = set()
     items = []
-    def add(image, source=None):
+    def add(image, source=None, page=None):
         url = image.get('url') if isinstance(image,dict) else image
         try:
             u = public_url(url)
         except ValueError:
             return
+        if origins is not None and page:
+            site = listing_history.site(page)
+            if site:
+                origins.setdefault(url, set()).add("https://" + site[1])
         if url in seen:
             return
         seen.add(url)
@@ -223,7 +227,7 @@ def candidates(payloads, plate):
                 continue
             mentions.add(row['url'])
             for image in (row.get('images') or [])[:12]:
-                add(image,u.hostname)
+                add(image,u.hostname,row['url'])
     # Generic search images are only candidates, never evidence by themselves.
     for p in payloads:
         for image in (p.get('images') or [])[:20]:
@@ -246,7 +250,14 @@ def collect(plate):
             payloads.append(data)
         else:
             break
-    items,mentions=candidates(payloads,p)
+    listings = listing_history.extract(payloads, p)
+    listing_dates = {}
+    for entry in listings:
+        for _, link in entry.get('sources', ()):
+            if entry.get('date'):
+                listing_dates.setdefault(link, set()).add(entry['date'])
+    origins = {}
+    items, mentions = candidates(payloads, p, origins=origins)
     photos=[]; hashes=set(); verified_hashes=set(); failures=0; checked=0; errors={}; downloaded=0
     for url,source in items:
         if len(photos)>=MAX_PHOTOS:
@@ -264,14 +275,21 @@ def collect(plate):
                 digest = hashlib.sha256(image).digest()
                 if digest not in verified_hashes:
                     verified_hashes.add(digest)
-                    photos.append({'data':image,'source':source})
+                    photo = {'data': image, 'source': source}
+                    linked = sorted(origins.get(url, set()).intersection(listing_dates))
+                    dates = set().union(*(listing_dates[link] for link in linked))
+                    if len(dates) == 1:
+                        photo['published_on'] = next(iter(dates))
+                        photo['listing_url'] = linked[0]
+                    photos.append(photo)
         except Exception as exc:
             failures+=1
             reason=str(exc) if isinstance(exc,ImageFetchError) else type(exc).__name__
             errors[reason]=errors.get(reason,0)+1
     logging.getLogger(__name__).info('Tavily pedidos=%d estados=%s menções=%d candidatos=%d transferidos=%d OCR=%d fotos=%d erros=%s',len(statuses),statuses,mentions,len(items),downloaded,checked,len(photos),errors)
+    photos.sort(key=lambda photo: (not photo.get('published_on'), photo.get('published_on') or ''))
     vin_sources = investigation_pt.public_vin_sources(payloads, p)
-    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listing_history.extract(payloads,p),'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':sorted(vin_sources),'public_vin_sources':{vin:sorted(sources) for vin,sources in vin_sources.items()},'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat(),'attempts':attempts}
+    return {'status':statuses[-1] if not payloads else ('ok' if all(s=='ok' for s in statuses) else 'partial'), 'photos':photos,'listings':listings,'technical_evidence':investigation_pt.extract(payloads,p),'public_vins':sorted(vin_sources),'public_vin_sources':{vin:sorted(sources) for vin,sources in vin_sources.items()},'mentions':mentions,'checked':checked,'failures':failures,'candidate_count':len(items),'downloaded':downloaded,'errors':errors,'search_count':len(statuses),'consulted':date.today().isoformat(),'attempts':attempts}
 
 
 def summary(result):

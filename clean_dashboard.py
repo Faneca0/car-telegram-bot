@@ -364,7 +364,10 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None, s
         try:
             with Image.open(io.BytesIO(item['data'])) as im:
                 if im.width*im.height>12_000_000: continue
-                pictures.append((im.convert('RGB'),'Matrícula coincidente por OCR'))
+                caption = 'Matrícula coincidente por OCR'
+                if item.get('published_on'):
+                    caption = join(caption, 'Anúncio de ' + date_label(item['published_on']), item.get('source'))
+                pictures.append((im.convert('RGB'), caption))
         except (KeyError,ValueError,OSError,TypeError): pass
     add('Fotografias públicas',[],'Correspondência OCR indicativa; identidade, data e danos não certificados.',images=pictures)
     decoded_specs = (history.get('vpic') or {}).get('specs', {})
@@ -552,7 +555,7 @@ def render(identifier, fields, analysis, report, provider=None, history=None, ph
     for b in list(items):
         if b['title']=='Fotografias públicas' and b['images']:
             pic, label=b['images'].pop(0)
-            model=(pic,'Matrícula coincidente por OCR · identidade indicativa','')
+            model=(pic,join(label,'identidade indicativa'),'')
             if not b['images']: items.remove(b)
             break
     new(True)
