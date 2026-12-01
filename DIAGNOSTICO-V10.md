@@ -56,3 +56,37 @@ O teste de regressão reproduz o percurso de diagnóstico. A validação com
 o relatório real de 69-MV-07 continua bloqueada até observar a resposta
 do processo em produção. Não se mediram créditos ou tempo reais nem se
 executaram consultas a outros veículos neste ambiente.
+
+## Auditoria da passagem de evidências
+
+A ficha técnica usada na mecânica tem agora registos de campo com origem,
+unidade, identidade de sessão, grau de confirmação e permissões explícitas.
+O descodificador indicativo e o anúncio associado mantêm origens distintas.
+Um anúncio incompatível na marca/modelo não preenche lacunas da descodificação.
+O modelo não é usado para autorizar consultas externas. O restante percurso
+continua a usar os filtros existentes por fonte, incluindo a via do PDF
+independente. A migração integral dos dados históricos, fiscais e de mercado
+para o mesmo modelo ainda não foi efetuada.
+
+## Catálogos CSV
+
+O importador local `import_technical_catalogue.py` converte CSV ADEME ou IDAE
+para o formato exato usado por `technical_catalogues.py`. Exige o mapeamento
+explícito dos cabeçalhos, licença autorizada, data da edição, codificação e
+separador. As unidades esperadas são L/100 km e kWh/100 km. Um ciclo de ensaio
+deve estar indicado como NEDC ou WLTP para importar consumos. O importador
+não deduz códigos de homologação nem preenche campos ausentes. Rejeita
+catálogos vazios e conserva a versão anterior em caso de falha.
+Corre o importador com `--help` para consultar as opções. Configura o JSON
+produzido em `CARBOT_ADEME_CATALOGUE` ou `CARBOT_IDAE_CATALOGUE`.
+
+A pasta `~/carbot_data` do Ubuntu não está acessível neste ambiente. Os CSV
+reais do servidor continuam por inspecionar, mapear e importar. O arquivo
+ADEME existente no repositório mantém a via de leitura própria. Os ficheiros
+locais de teste validam a passagem CSV → JSON → leitor, incluindo acentos,
+decimais com vírgula e duplicados.
+
+A V10 está incluída nos gatilhos do GitHub Actions. Nesta ronda não houve
+acesso a systemd ou ao Telegram em produção. A matrícula 69-MV-07 não foi
+reconsultada nesse processo. Os resultados da pesquisa pública anterior e
+os testes locais não servem como substituto dessa consulta.

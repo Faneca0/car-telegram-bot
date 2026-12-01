@@ -189,7 +189,7 @@ def verify_image(data, plate):
     with warnings.catch_warnings():
         warnings.simplefilter('error', Image.DecompressionBombWarning)
         with Image.open(io.BytesIO(data)) as original:
-            if original.format not in ('JPEG','PNG','WEBP') or original.width*original.height>MAX_PIXELS or getattr(original,'is_animated',False):
+            if original.format not in ('JPEG','PNG','WEBP','AVIF') or original.width*original.height>MAX_PIXELS or getattr(original,'is_animated',False):
                 return None
             im = ImageOps.exif_transpose(original).convert('RGB')
     im.thumbnail((2200,2200))

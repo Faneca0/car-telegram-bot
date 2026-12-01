@@ -2,9 +2,9 @@ name: Testes do CarBot
 
 on:
   push:
-    branches: [main]
+    branches: [main, codex/carbot-v10]
   pull_request:
-    branches: [main]
+    branches: [main, codex/carbot-v10]
 
 permissions:
   contents: read

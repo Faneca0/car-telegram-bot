@@ -38,6 +38,7 @@ from message_formatter import build_chat_report_messages
 from automatic_report import PROFILE, parse_profile, build_auto_report
 import plate_lookup
 import history_sources as hs
+from vehicle_evidence import VehicleEvidence
 import portugal_costs
 import mechanical_pt
 import mechanical_report
@@ -742,25 +743,14 @@ async def _report(msg, context, kind, identifier, key):
     if not _session_active(context) or _active(context) != selected:
         return
     if kind != 'UK':
-        independent = dict(decoded.get('specs') or {}) if decoded.get('status') == 'ok' else {}
-        if not independent and str((vehicle or {}).get('specs_source', '')).startswith('NHTSA vPIC'):
-            independent = dict(vehicle)
+        decoded_specs = (decoded.get('specs') or {}) if decoded.get('status') == 'ok' else {}
         profile = (vehicle or {}).get(PROFILE) or {}
-        published = (photos.get('technical_evidence') or {}) if not history.get('identity_conflict') else {}
-        public_specs = {field: values[0] for field, values in published.items()
-                        if field in ('make', 'model', 'fuel', 'engine_size', 'power_kw', 'version', 'battery_kwh', 'model_year')
-                        and len(values) == 1}
-        from eu_market import normalized
-        coherent = all(not independent.get(field) or not public_specs.get(field)
-                       or normalized(independent[field]) == normalized(public_specs[field])
-                       for field in ('make', 'model'))
-        additions = {key: value for key, value in public_specs.items() if not independent.get(key)}
-        if coherent and additions:
-            independent.update(additions)
+        technical = VehicleEvidence.technical(
+            key, decoded_specs, {} if history.get('identity_conflict') else photos, profile
+        )
+        independent = technical.exportable()
+        if any(field.kind == 'listing' for field in technical.fields.values()):
             independent['specs_source'] = 'Anúncio público associado por matrícula'
-        for field in ('make', 'model'):
-            if not independent.get(field) and profile.get(field):
-                independent[field] = profile[field]
         technical_document = dict(history.get('document_specs', ()))
         ev_inputs = {field: technical_document.get(document_specs.FIELDS[field][0])
                      for field in ('battery_usable', 'charge_ac', 'charge_dc')}
