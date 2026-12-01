@@ -116,7 +116,11 @@ def _search(query, market=None):
                     or (data.get('usage') or {}).get('credits',1)!=1):
                 return 'unavailable', None
             return 'ok', data
-    except (requests.RequestException, ValueError, TypeError, AttributeError):
+    except requests.Timeout:
+        return 'timeout', None
+    except requests.RequestException:
+        return 'communication_error', None
+    except (ValueError, TypeError, AttributeError):
         return 'unavailable', None
 
 
@@ -124,7 +128,7 @@ def lookup(vin):
     if not isinstance(vin,str) or not VIN.fullmatch(vin):
         return {'status':'no_identity','records':[]}
     if not vp.enabled():
-        return {'status':'disabled','records':[]}
+        return {'status': vp.configuration_status(), 'records': []}
     status, data = _search(f'"{vin}"')
     attempts = [{'source': 'Pesquisa internacional', 'status': status, 'credits': credited(data)}]
     if status != 'ok':
@@ -160,4 +164,5 @@ def lookup(vin):
     for record in records:
         record['consulted'] = consulted
     logging.getLogger(__name__).info('Pesquisa internacional VIN: registos=%d',len(records))
-    return {'status':'ok','records':records[:6], 'consulted':consulted, 'attempts':attempts}
+    status = 'partial' if any(attempt['status'] != 'ok' for attempt in attempts) else 'ok'
+    return {'status':status,'records':records[:6], 'consulted':consulted, 'attempts':attempts}

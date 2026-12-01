@@ -286,7 +286,8 @@ def assessment(analysis, history, photos, provider=None, report=""):
     statuses = {
         'ok': 'consulta concluída', 'not_found': 'consulta sem resultados',
         'partial': 'resultados parciais', 'disabled': 'desativada',
-        'not_configured': 'acesso não configurado', 'quota': 'limite de consultas atingido',
+        'not_configured': 'acesso não configurado', 'missing_credentials': 'credenciais em falta',
+        'timeout': 'tempo de resposta excedido', 'communication_error': 'erro de comunicação', 'quota': 'limite de consultas atingido',
         'rate': 'limite temporário', 'auth': 'exige acesso autorizado',
         'unauthorized': 'exige acesso autorizado', 'no_identity': 'sem VIN independente',
         'identity_conflict': 'identidade divergente', 'limit': 'limite de consultas atingido',

@@ -172,3 +172,37 @@ class V9ExpandedReportsTests(TestCase):
         self.assertIn('Reparação por esclarecer', rows)
         history['identity_conflict'] = True
         self.assertEqual(evidence_report.assessment({}, history, {})['accident_history'], [])
+
+    def test_historical_clio_candidates_retain_distinct_homologated_figures(self):
+        import mechanical_catalogue
+        from contextlib import closing
+        with closing(mechanical_catalogue.connect()) as index:
+            results = mechanical_catalogue.archive_candidates(index, 'renault', 'clio', 'diesel', 66)
+        self.assertIn((3.1, 82), {(item['consumption'], item['co2']) for item in results})
+        self.assertIn((3.5, 90), {(item['consumption'], item['co2']) for item in results})
+
+    def test_pdf_text_retains_independent_vpic_and_source_failures(self):
+        import io
+        from pypdf import PdfReader
+        import clean_dashboard
+        import pdf_report
+
+        history = {'vpic': {'status': 'ok', 'specs': {'make': 'Renault', 'model': 'Clio'}},
+                   'mot': {'status': 'timeout'}, 'auction': {'status': 'missing_credentials'},
+                   'provider': {'fields': {'vin': 'PROTEGIDO'}}}
+        blocks = clean_dashboard.independent_pdf_blocks({}, history, {})
+        data = pdf_report.render_pdf('TESTE', pdf_report.blocks_text(blocks))
+        text = '\n'.join(page.extract_text() for page in PdfReader(io.BytesIO(data)).pages)
+        for expected in ('Renault', 'Clio', 'credenciais em falta', 'tempo de resposta excedido'):
+            self.assertIn(expected, text)
+        self.assertNotIn('PROTEGIDO', text)
+
+    def test_exact_archive_variant_supplies_a_labelled_consumption_scenario(self):
+        from datetime import date
+        from finance_report import energy
+
+        rows, cost = energy({'make': 'Alfa Romeo', 'model': '159',
+                             'fuel': 'Gasolina', 'variant_version': '939AXN1B52C',
+                             'fuel_tariff': '2 €/L'}, date(2026, 12, 1))
+        self.assertIn('ADEME 2015', str(rows))
+        self.assertEqual(cost, 2340)

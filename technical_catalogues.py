@@ -2,6 +2,8 @@
 import json
 import os
 import stat
+import sqlite3
+from contextlib import closing
 from functools import lru_cache
 
 from eu_market import normalized, stamp
@@ -89,6 +91,27 @@ def specification(document, today):
     return [(label, details)], sources, False
 
 
+
+def historical_fuel_consumption(document, number):
+    from eu_market import FUEL_CODES
+    import mechanical_catalogue
+
+    fuel = FUEL_CODES.get(normalized(document.get('thermal_fuel') or document.get('fuel')))
+    energy = {'diesel': 'GO', 'petrol': 'ES'}.get(fuel)
+    if energy is None or not document.get('variant_version'):
+        return None
+    try:
+        with closing(mechanical_catalogue.connect()) as index:
+            rows = mechanical_catalogue.archive_matches(index, mechanical_catalogue.brand(document.get('make')),
+                                                        normalized(document.get('model')), document['variant_version'])
+    except (OSError, sqlite3.Error):
+        return None
+    values = {number(row['consumption'], 0.1, 100) for row in rows}
+    if len(values) == 1 and None not in values and all(row['energy_code'] == energy for row in rows):
+        return next(iter(values)), None, 'ADEME 2015 · cenário por código TVV documental'
+    return None
+
+
 def consumption(document, today, number):
     candidates = {}
     for source, published, row in matches(document, today):
@@ -103,4 +126,8 @@ def consumption(document, today, number):
         if len({(value, cycle) for value, cycle, _ in entries}) == 1:
             value, cycle, _ = entries[0]
             result[field] = value, cycle, ' / '.join(sorted({source for _, _, source in entries}))
+    if 'fuel_consumption' not in candidates:
+        historical = historical_fuel_consumption(document, number)
+        if historical:
+            result['fuel_consumption'] = historical
     return result

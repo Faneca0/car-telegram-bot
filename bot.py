@@ -596,6 +596,8 @@ async def _report(msg, context, kind, identifier, key):
                 vin,conflict=None,True
             elif not conflict and not vin:
                 vin=public_vin
+        if kind == 'PLATE' and owner and not photos:
+            photos = {'status': vehicle_photos.configuration_status()}
         cache_key = (kind, identifier, vin, make, model, conflict, owner)
         now=time.monotonic()
         memo=context.user_data.get('vin_research_cache') or {}
@@ -609,7 +611,7 @@ async def _report(msg, context, kind, identifier, key):
                 history=await asyncio.to_thread(hs.collect, vin, make, model, owner=owner, conflict=conflict)
             except Exception as exc:
                 logger.warning('Histórico adicional indisponível: %s',type(exc).__name__)
-                history={name:{'status':'unavailable'} for name in ('recalls','auction','mot','vin_web')}
+                history={name:{'status':'unavailable'} for name in ('recalls','auction','mot','vin_web','vpic')}
             if not _session_active(context) or _active(context)!=selected or context.user_data.get('vin_research_cache') is not memo: return
             memo[cache_key]=(time.monotonic(),history)
             while len(memo)>8: del memo[min(memo,key=lambda k:memo[k][0])]
@@ -723,6 +725,10 @@ async def _report(msg, context, kind, identifier, key):
                     context.user_data['visual_research_cache']=cache
                 history['visual']=dict(visual_result,association='Matrícula coincidente por OCR')
     # For a plate lacking base identity, the decoder may supply an indicative title.
+    if (kind == 'VIN' and not history.get('identity_conflict')
+            and str((vehicle or {}).get('specs_source', '')).startswith('NHTSA vPIC')
+            and (history.get('vpic') or {}).get('status') != 'ok'):
+        history['vpic'] = {'status': 'ok', 'specs': vehicle}
     decoded=history.get('vpic') or {}
     if decoded.get('status')=='ok' and not history.get('identity_conflict'):
         fields=dict(fields)
@@ -735,18 +741,25 @@ async def _report(msg, context, kind, identifier, key):
     if not _session_active(context) or _active(context) != selected:
         return
     if kind != 'UK':
-        independent = (decoded.get('specs') or {}) if decoded.get('status') == 'ok' else {}
+        independent = dict(decoded.get('specs') or {}) if decoded.get('status') == 'ok' else {}
         if not independent and str((vehicle or {}).get('specs_source', '')).startswith('NHTSA vPIC'):
-            independent = vehicle
+            independent = dict(vehicle)
         profile = (vehicle or {}).get(PROFILE) or {}
-        independent = independent or {k: profile[k] for k in ('make', 'model') if k in profile}
-        if not independent and not history.get('identity_conflict'):
-            published = photos.get('technical_evidence') or {}
-            independent = {field: values[0] for field, values in published.items()
-                           if field in ('make', 'model', 'fuel', 'engine_size', 'power_kw', 'version', 'battery_kwh', 'model_year')
-                           and len(values) == 1}
-            if independent:
-                independent['specs_source'] = 'Anúncio público associado por matrícula'
+        published = (photos.get('technical_evidence') or {}) if not history.get('identity_conflict') else {}
+        public_specs = {field: values[0] for field, values in published.items()
+                        if field in ('make', 'model', 'fuel', 'engine_size', 'power_kw', 'version', 'battery_kwh', 'model_year')
+                        and len(values) == 1}
+        from eu_market import normalized
+        coherent = all(not independent.get(field) or not public_specs.get(field)
+                       or normalized(independent[field]) == normalized(public_specs[field])
+                       for field in ('make', 'model'))
+        additions = {key: value for key, value in public_specs.items() if not independent.get(key)}
+        if coherent and additions:
+            independent.update(additions)
+            independent['specs_source'] = 'Anúncio público associado por matrícula'
+        for field in ('make', 'model'):
+            if not independent.get(field) and profile.get(field):
+                independent[field] = profile[field]
         technical_document = dict(history.get('document_specs', ()))
         ev_inputs = {field: technical_document.get(document_specs.FIELDS[field][0])
                      for field in ('battery_usable', 'charge_ac', 'charge_dc')}
@@ -819,7 +832,16 @@ async def _report(msg, context, kind, identifier, key):
             if not _session_active(context) or _active(context) != selected:
                 return
             picture = io.BytesIO(png); picture.name = f"carbot_{i}.png"
-            caption = f"CarBot · {identifier}" + (f" · {i}/{len(pages)}" if len(pages)>1 else "")
+            caption = f"CarBot · {identifier}"
+            if i == 1:
+                status_rows = history.get('purchase_review', {}).get('sources', ())
+                wanted = {'Anúncios PT', 'Arquivo de leilões', 'DVSA MOT',
+                          'Pesquisa internacional por VIN', 'NHTSA vPIC'}
+                statuses = [f'{label} · {value}' for label, value in status_rows if label in wanted]
+                if statuses:
+                    caption += '\n' + '\n'.join(statuses)
+            if len(pages) > 1:
+                caption += f" · {i}/{len(pages)}"
             links = clean_dashboard.public_links(photos, history) if i == 1 else []
             links.extend(history.get('charging_links', ()))
             links.extend((label, url) for label, url, _ in history.get('assisted_checks', ()))

@@ -31,8 +31,8 @@ CREATE TABLE variant (id INTEGER PRIMARY KEY, make TEXT NOT NULL, model TEXT NOT
     fuel TEXT NOT NULL, year_from INTEGER, year_to INTEGER, production_from TEXT, production_to TEXT,
     gearbox TEXT, gearbox_code TEXT, gears INTEGER, source_id TEXT NOT NULL REFERENCES source);
 CREATE TABLE homologation_archive (cnit TEXT NOT NULL, tvv TEXT NOT NULL, make TEXT NOT NULL,
-    model TEXT NOT NULL, version TEXT NOT NULL, energy_code TEXT NOT NULL, kw NUMERIC, gearbox_description TEXT,
-    UNIQUE (cnit, tvv, make, model, version, energy_code, kw, gearbox_description));
+    model TEXT NOT NULL, version TEXT NOT NULL, energy_code TEXT NOT NULL, kw NUMERIC, gearbox_description TEXT, consumption NUMERIC, co2 INTEGER, min_mass INTEGER,
+    UNIQUE (cnit, tvv, make, model, version, energy_code, kw, gearbox_description, consumption, co2, min_mass));
 CREATE INDEX historical_tvv ON homologation_archive (make, model, tvv);
 CREATE INDEX historical_cnit ON homologation_archive (cnit);
 CREATE INDEX variant_model ON variant (make, model);
@@ -110,16 +110,29 @@ def archive_variants():
                         continue
                     yield (cnit, tvv, brand(row['lib_mrq_doss']), normalized(row['lib_mod_doss']),
                            row['dscom'].strip(), row['energ'].strip(), number(row['puiss_max']),
-                           ' '.join(row['typ_boite_nb_rapp'].split()))
+                           ' '.join(row['typ_boite_nb_rapp'].split()), number(row['conso_mixte']),
+                           number(row['co2_mixte']), number(row['masse_ordma_min']))
 
 
 def archive_matches(db, make, model, tvv):
     if not tvv or not make or not model:
         return []
     return db.execute(
-        'SELECT DISTINCT version, kw, cnit FROM homologation_archive '
+        'SELECT DISTINCT version, kw, cnit, consumption, co2, min_mass, energy_code FROM homologation_archive '
         'WHERE make=? AND model=? AND tvv=? ORDER BY version, kw, cnit',
         (make, model, str(tvv).strip().upper()),
+    ).fetchall()
+
+
+def archive_candidates(db, make, model, fuel, kw):
+    energy = {'diesel': 'GO', 'petrol': 'ES', 'electric': 'EL'}.get(fuel)
+    if not make or not model or energy is None or kw is None:
+        return []
+    return db.execute(
+        'SELECT DISTINCT version, kw, consumption, co2, min_mass FROM homologation_archive '
+        'WHERE make=? AND model=? AND energy_code=? AND kw BETWEEN ? AND ? '
+        'ORDER BY ABS(kw - ?), version, consumption, co2, min_mass LIMIT 5',
+        (make, model, energy, kw - 2, kw + 2, kw),
     ).fetchall()
 
 
@@ -135,8 +148,8 @@ def build(target=INDEX):
                 insert(db, 'variant', VARIANT_COLUMNS, seed['variants'])
                 insert(db, 'variant', VARIANT_COLUMNS, ademe_variants())
                 insert(db, 'knowledge', KNOWLEDGE_COLUMNS, seed['knowledge'])
-                db.executemany('INSERT OR IGNORE INTO homologation_archive VALUES (?,?,?,?,?,?,?,?)', archive_variants())
-                db.execute('PRAGMA user_version = 4')
+                db.executemany('INSERT OR IGNORE INTO homologation_archive VALUES (?,?,?,?,?,?,?,?,?,?,?)', archive_variants())
+                db.execute('PRAGMA user_version = 5')
             if db.execute('PRAGMA integrity_check').fetchone() != ('ok',):
                 raise ValueError('Catálogo SQLite inválido.')
         os.chmod(staged, 0o644)

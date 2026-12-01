@@ -1,4 +1,5 @@
 """Owner-only diagnostics with no vehicle identifiers or credentials."""
+import os
 import re
 import shutil
 import sqlite3
@@ -10,6 +11,7 @@ import requests
 import history_sources
 import local_ai
 import mechanical_catalogue
+import vehicle_photos
 
 ROOT = Path(__file__).resolve().parent
 
@@ -31,6 +33,18 @@ def report():
         lines.append('Catálogo mecânico · indisponível')
     lines.append('Catálogo RappelConso · ' + ('presente' if history_sources.catalogue_path().is_file() else 'ausente'))
     lines.append(f'Espaço livre · {shutil.disk_usage(ROOT).free / 1024**3:.1f} GiB')
+    lines.append('Tavily · ' + {'ok': 'configurado', 'disabled': 'desativado',
+                                'missing_credentials': 'credenciais em falta'}[vehicle_photos.configuration_status()])
+    lines.append('Tesseract · ' + ('presente' if shutil.which('tesseract') else 'ausente'))
+    for label, flag, keys in (
+        ('Apibara', 'APIBARA_FREE_ONLY', ('APIBARA_API_KEY',)),
+        ('DVSA', 'DVSA_ENABLED', ('DVSA_API_KEY', 'DVSA_CLIENT_ID', 'DVSA_CLIENT_SECRET', 'DVSA_TOKEN_URL')),
+        ('NHTSA vPIC adicional', 'CARBOT_VIN_DECODE', ()),
+    ):
+        state = 'desativado'
+        if history_sources.flag(flag):
+            state = 'configurado' if all(os.getenv(key, '').strip() for key in keys) else 'credenciais em falta'
+        lines.append(f'{label} · {state}')
     state = 'desativado'
     if local_ai.enabled():
         state = 'indisponível'

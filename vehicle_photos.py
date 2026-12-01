@@ -30,9 +30,14 @@ MAX_PHOTOS = 3
 WINDOW = 31 * 86400
 
 
+def configuration_status():
+    if any(os.getenv(key) != '1' for key in ('TAVILY_ENABLED', 'TAVILY_FREE_ONLY', 'CONNECTORS_ALLOW_EXTERNAL')):
+        return 'disabled'
+    return 'ok' if os.getenv('TAVILY_API_KEY', '').strip() else 'missing_credentials'
+
+
 def enabled():
-    return (os.getenv('TAVILY_ENABLED') == '1' and os.getenv('TAVILY_FREE_ONLY') == '1'
-            and os.getenv('CONNECTORS_ALLOW_EXTERNAL') == '1' and bool(os.getenv('TAVILY_API_KEY', '').strip()))
+    return configuration_status() == 'ok'
 
 
 def plate_value(value):
@@ -103,8 +108,12 @@ def search(variant, strategy='general'):
             if isinstance(usage, dict) and usage.get('credits', 1) != 1:
                 return 'unavailable', {}
             return 'ok', data
-    except (requests.RequestException, ValueError):
-        return 'unavailable', {}
+    except requests.Timeout:
+        return 'timeout', {}
+    except requests.RequestException:
+        return 'communication_error', {}
+    except ValueError:
+        return 'invalid_response', {}
 
 
 def public_url(url):

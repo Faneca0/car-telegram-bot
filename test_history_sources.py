@@ -30,7 +30,7 @@ class Sources(unittest.TestCase):
         with self.assertRaises(hs.SourceError): hs.auction_normalize(AUCTION,OTHER)
     def test_auction_never_paid_without_opt_in(self):
         with patch.dict(os.environ,{'APIBARA_API_KEY':'fake'}),patch.object(hs,'request_json') as req:
-            self.assertEqual(hs.auction_lookup(VIN)['status'],'not_configured'); req.assert_not_called()
+            self.assertEqual(hs.auction_lookup(VIN)['status'],'disabled'); req.assert_not_called()
     def test_auction_free_quota(self):
         t=1704067200
         for i in range(90): self.assertTrue(hs.reserve_auction(t+i*3))

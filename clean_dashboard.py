@@ -101,7 +101,7 @@ def empty_message(provider):
 def public_observations(photos, history):
     listings = (photos.get('listings') or ()) if photos.get('status') in ('ok', 'partial') else ()
     web = history.get('vin_web') or {}
-    records = (web.get('records') or ()) if web.get('status') == 'ok' else ()
+    records = (web.get('records') or ()) if web.get('status') in ('ok', 'partial') else ()
     return sorted(listings, key=lambda entry: entry.get('date') or ''), [
         entry for entry in records if entry.get('category') in ('Anúncio', 'Leilão')
     ]
@@ -264,7 +264,7 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None, s
         add('Leilões e danos declarados',ar,'Danos declarados em leilão; não equivalem a sinistro confirmado.')
     public_listings, public_records = public_observations(photos, history)
     web=history.get('vin_web') or {}; wr=[]; web_prices=set()
-    if web.get('status')=='ok':
+    if web.get('status') in ('ok', 'partial'):
         for index, e in enumerate(public_records, 1):
             details=join('Lote '+value(e.get('lot')) if value(e.get('lot')) else '',num(e['km'])+' km · declarados' if type(e.get('km'))==int else '', num(e['price_eur'])+' € · anunciados' if type(e.get('price_eur'))==int else '', 'Dano declarado: '+value(e['damage']) if value(e.get('damage')) else '')
             if details: wr.append(row(join(f'Registo VIN {index}', e['category'], date_label(e.get('date')) or 'Data por apurar'),details))
@@ -411,8 +411,20 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None, s
         'Especificações dos documentos associados. O SoH exige uma medição própria.')
     finance = history.get('finance')
     if finance:
-        for title, rows, note in finance.values():
-            add(title, rows, note)
+        import_rows = (finance.get('importacao') or ('', [], ''))[1]
+        import_relevant = any(label != 'Orçamento por apurar' for label, _ in import_rows)
+        missing_finance = []
+        for key, (title, rows, note) in finance.items():
+            if key in ('isv', 'importacao') and not import_relevant:
+                continue
+            usable = [(label, detail) for label, detail in rows
+                      if detail != 'Por apurar' and 'por apurar' not in label.casefold()]
+            missing_finance.extend((label, detail) for label, detail in rows
+                                   if 'por apurar' in label.casefold())
+            if usable:
+                add(title, usable, note)
+        add('Dados em falta · custos e impostos', list(dict.fromkeys(missing_finance)),
+            'Os subtotais apresentados incluem apenas componentes disponíveis.')
     else:
         add('Carregamento · estimativa anual', electric_scenario(electric_document_rows),
             'Cenário de 15 000 km elétricos/ano, com consumo homologado. Perdas de carregamento e taxas fixas excluídas.')

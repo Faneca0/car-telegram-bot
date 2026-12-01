@@ -68,14 +68,20 @@ def request_json(method, url, *, params=None, headers=None, data=None, maximum=2
                 if r.status_code==404: raise SourceError('not_found')
                 if r.status_code==429: raise SourceError('limit')
                 if r.status_code in (401,403): raise SourceError('unauthorized')
+                if r.status_code in (408, 504): raise SourceError('timeout')
                 if r.status_code!=200: raise SourceError('unavailable')
                 raw=bytearray(); start=time.monotonic()
                 for chunk in r.iter_content(16384):
                     raw.extend(chunk)
-                    if len(raw)>maximum or time.monotonic()-start>25: raise SourceError('invalid_response')
+                    if len(raw)>maximum: raise SourceError('invalid_response')
+                    if time.monotonic()-start>25: raise SourceError('timeout')
                 return json.loads(raw)
-    except (requests.RequestException,ValueError,UnicodeError) as e:
-        raise SourceError('unavailable') from None
+    except requests.Timeout:
+        raise SourceError('timeout') from None
+    except requests.RequestException:
+        raise SourceError('communication_error') from None
+    except (ValueError, UnicodeError):
+        raise SourceError('invalid_response') from None
 
 
 def reserve_auction(now=None):
@@ -126,7 +132,8 @@ def auction_normalize(payload, vin):
 
 def auction_lookup(vin):
     key=os.getenv('APIBARA_API_KEY','').strip()
-    if not flag('APIBARA_FREE_ONLY') or not key: return {'status':'not_configured'}
+    if not flag('APIBARA_FREE_ONLY'): return {'status':'disabled'}
+    if not key: return {'status':'missing_credentials'}
     if not vin_value(vin): return {'status':'no_identity'}
     try:
         if not reserve_auction(): return {'status':'limit'}
@@ -146,6 +153,8 @@ def mot_token():
     global TOKEN
     client=os.getenv('DVSA_CLIENT_ID','').strip(); secret=os.getenv('DVSA_CLIENT_SECRET','').strip()
     url=os.getenv('DVSA_TOKEN_URL','').strip(); scope=os.getenv('DVSA_SCOPE','https://tapi.dvsa.gov.uk/.default').strip()
+    if not client or not secret or not url:
+        raise SourceError('missing_credentials')
     # Prevent a misconfigured URL from sending credentials to another host.
     p=urlsplit(url)
     if p.scheme!='https' or p.netloc!='login.microsoftonline.com' or not re.fullmatch(r'/[A-Za-z0-9.-]+/oauth2/v2\.0/token',p.path) or p.query or p.fragment or not client or not secret or scope!='https://tapi.dvsa.gov.uk/.default':
@@ -187,7 +196,8 @@ def mot_normalize(payload,vin):
 
 def mot_lookup(vin):
     key=os.getenv('DVSA_API_KEY','').strip()
-    if not flag('DVSA_ENABLED') or not key: return {'status':'not_configured'}
+    if not flag('DVSA_ENABLED'): return {'status':'disabled'}
+    if not key: return {'status':'missing_credentials'}
     if not vin_value(vin): return {'status':'no_identity'}
     try: return mot_normalize(request_json('GET',MOT_URL+vin,headers={'Authorization':'Bearer '+mot_token(),'X-API-Key':key}),vin)
     except SourceError as e: return {'status':e.status}
@@ -422,12 +432,11 @@ def independent_vin(kind, identifier, vehicle, events, provider=None):
 
 
 def collect(vin, make, model, *, owner=False, conflict=False):
-    result={'recalls':recall_candidates(make,model),'auction':{'status':'not_configured'},'mot':{'status':'not_configured'},'vin_web':{'status':'not_configured'}}
-    if conflict:
-        result['auction']=result['mot']=result['vin_web']={'status':'identity_conflict'}
-    elif not vin:
-        result['auction']=result['mot']=result['vin_web']={'status':'no_identity'}
-    elif owner and flag('CONNECTORS_ALLOW_EXTERNAL','1'):
+    status = ('identity_conflict' if conflict else 'no_identity' if not vin else
+              'unauthorized' if not owner else 'disabled')
+    result = {'recalls': recall_candidates(make, model),
+              **{name: {'status': status} for name in ('auction', 'mot', 'vin_web', 'vpic')}}
+    if not conflict and vin and owner and flag('CONNECTORS_ALLOW_EXTERNAL', '1'):
         from concurrent.futures import ThreadPoolExecutor
         import vin_international
         import purchase_intel

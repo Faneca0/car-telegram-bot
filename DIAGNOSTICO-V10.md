@@ -1,0 +1,42 @@
+# Diagnóstico funcional V10
+
+## Caso autorizado 69-MV-07
+
+Duas pesquisas públicas pelo identificador, com e sem hífen, e termos Renault
+Clio e anúncio/leilão não devolveram publicação fiável associada ao veículo.
+Uma tabela de contratação estrangeira e listas genéricas de peças foram
+descartadas. Não foi obtido VIN independente, leitura, sinistro nem fotografia
+para este caso nessa pesquisa. A pesquisa pública de diagnóstico é distinta
+do conector Tavily do servidor. Não medimos os seus créditos nem o tempo
+de produção. Sem acesso à sessão do servidor, não foi possível recolher
+as variáveis do processo, o PDF original, a resposta Tavily ou o histórico de
+erros. Não foram efetuadas consultas para outros veículos sem autorização.
+
+## Diferenças verificadas localmente
+
+| Antes | Depois |
+| --- | --- |
+| vPIC podia desaparecer dos estados quando desligado, sem VIN, sem permissão ou após uma falha | O relatório apresenta um estado explícito por fonte. O estado é partilhado no painel Telegram e no texto PDF. |
+| A identidade pública deixava de alimentar mecânica se o descodificador ou o perfil já tivessem algum dado | Campos públicos únicos completam as lacunas quando a marca e o modelo disponíveis são compatíveis. O VIN protegido continua fora das pesquisas externas. |
+| ADEME histórico só era consultado por TVV e o índice omitira consumo, CO₂ e massa | O índice preserva os valores do ficheiro oficial. Uma referência histórica pode aparecer como candidata por marca, modelo, potência, combustível e período disponível. Não identifica o veículo individual. |
+| Consumo do arquivo indisponível para o cálculo de energia | O arquivo pode alimentar um cenário quando existe TVV documental coincidente, combustível coerente e um único valor de consumo. O valor não passa a especificação individual. |
+| ISV e legalização apareciam vazios nas consultas nacionais | Apenas aparecem quando há indícios documentais relevantes. As lacunas de custos são apresentadas juntas e os subtotais possíveis continuam visíveis. |
+| O PDF podia perder a ficha vPIC obtida na via base de consulta direta por VIN | A ficha de proveniência vPIC é encaminhada para a exportação independente. O teste extrai e verifica texto do PDF final e exclui dados protegidos. |
+
+Exemplo real de catálogo, não identificação do veículo consultado: o arquivo
+ADEME inclui Clio diesel de 66 kW com 3,1 L/100 km e 82 g CO₂/km e com
+3,5 L/100 km e 90 g CO₂/km. A divergência impede usar uma variante para
+atribuir emissões à matrícula. O IUC continua a exigir categoria e restantes
+campos fiscais suficientes; uma matrícula portuguesa não prova o país da
+primeira matrícula. A cobertura de família, códigos e planos Clio não foi
+expandida nesta revisão.
+
+## Verificação no servidor
+
+No Telegram privado autenticado, `/estado` apresenta presença de credenciais
+sem os seus valores, disponibilidade local de Tesseract, catálogos e Ollama.
+A consulta apresenta estados de fontes na legenda do primeiro painel, métricas
+da pesquisa no PDF e, se disponíveis, os resultados independentes. Para
+diagnóstico em produção, conserva o relatório anterior e compara as fontes,
+tempos, créditos devolvidos e figuras. A ausência de registos numa fonte
+consultada não prova ausência de histórico.

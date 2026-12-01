@@ -219,10 +219,21 @@ def build(document_rows, local, stored, *, mileage=None, measured=False, identit
                               if row['kw'] is None or data['kw'] is None or abs(row['kw'] - data['kw']) <= 2]
                 for row in consistent[:4]:
                     power = f" · {row['kw']} kW" if row['kw'] is not None else ''
-                    identity_rows.append(('Candidato ADEME histórico', f"{row['version']}{power} · CNIT {row['cnit']}"))
+                    identity_rows.append(('Candidato ADEME histórico',
+                                          f"{row['version']}{power} · CNIT {row['cnit']}" + archive_figures(row)))
                 if not consistent:
                     identity_rows.append(('Potência divergente na ADEME histórica',
                                           'Confirmar a potência e o tipo/variante/versão no documento original.'))
+
+            if not archive and not doc.get('variant_version'):
+                period = data['year'] or data['model_year'] or (data['first'].year if data['first'] else None)
+                if period and 2000 <= period <= 2015:
+                    candidates = catalog.archive_candidates(db, data['make'], data['model'], data['fuel'], data['kw'])
+                    if candidates:
+                        links['ADEME · Homologações francesas de 2015'] = catalog.ARCHIVE_SOURCE
+                    for row in candidates[:4]:
+                        identity_rows.append(('Referência possível · catálogo de 2015',
+                                              f"{row['version']} · {row['kw']} kW" + archive_figures(row)))
 
             if data['version']:
                 exact = [row for row in narrowed if normalized(row['version']) == data['version']]
@@ -319,6 +330,12 @@ def build(document_rows, local, stored, *, mileage=None, measured=False, identit
         sections.append(('Fontes mecânicas', list(links.items()), 'As ligações públicas apresentam o âmbito e as condições de cada referência.'))
     return {'sections': [section for section in sections if section[1]], 'links': list(links.items()),
             'quotes': quote_ranges}
+
+
+def archive_figures(row):
+    fields = (('consumption', 'L/100 km em ensaio'), ('co2', 'g CO₂/km em ensaio'),
+              ('min_mass', 'kg de massa mínima em ordem de marcha'))
+    return ''.join(f' · {row[key]:g} {unit}' for key, unit in fields if row[key] is not None)
 
 
 def candidate_rows(candidates, link):

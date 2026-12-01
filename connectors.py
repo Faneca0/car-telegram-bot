@@ -32,7 +32,9 @@ UNKNOWN = {"", "n/a", "n/d", "null", "none", "not applicable", "not available", 
 
 
 class ConnectorError(RuntimeError):
-    pass
+    def __init__(self, message='', *, status='unavailable'):
+        super().__init__(message)
+        self.status = status
 
 
 def _text(value, limit=160):
@@ -63,16 +65,21 @@ def _get_json(url, params):
         with requests.get(url, params=params, timeout=TIMEOUT, stream=True,
                           allow_redirects=False, headers={"Accept": "application/json"}) as response:
             if response.status_code != 200:
-                raise ConnectorError(f"Fonte HTTP {response.status_code}.")
+                status = {401: 'unauthorized', 403: 'unauthorized', 404: 'not_found',
+                          408: 'timeout', 429: 'rate', 504: 'timeout'}.get(response.status_code, 'unavailable')
+                raise ConnectorError(f"Fonte HTTP {response.status_code}.", status=status)
             raw = bytearray()
             for chunk in response.iter_content(chunk_size=16384):
                 raw.extend(chunk)
                 if len(raw) > MAX_RESPONSE:
                     raise ConnectorError("Resposta acima do limite.")
             data = json.loads(raw)
-    except (requests.RequestException, ValueError, UnicodeError) as exc:
-        # Não propagar URLs com VIN nem respostas remotas para o chat/log.
-        raise ConnectorError("Falha de comunicação ou resposta inválida.") from None
+    except requests.Timeout:
+        raise ConnectorError("Tempo de resposta excedido.", status='timeout') from None
+    except requests.RequestException:
+        raise ConnectorError("Falha de comunicação.", status='communication_error') from None
+    except (ValueError, UnicodeError):
+        raise ConnectorError("Resposta inválida.", status='invalid_response') from None
     if not isinstance(data, dict):
         raise ConnectorError("Formato de resposta inesperado.")
     return data

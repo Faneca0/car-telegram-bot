@@ -22,7 +22,8 @@ def decode(vin):
     try:
         data=_decode_vin(vin)['specs']
         return {'status':'ok','specs':data} if data else {'status':'not_found'}
-    except (ConnectorError,ValueError,KeyError,TypeError): return {'status':'unavailable'}
+    except ConnectorError as exc: return {'status': exc.status}
+    except (ValueError, KeyError, TypeError): return {'status': 'invalid_response'}
 
 
 LABELS={'make':'Marca','model':'Modelo','year':'Ano-modelo','fuel':'Combustível','engine_code':'Código do motor','engine_size':'Cilindrada','power_kw':'Potência','power_hp':'Potência','transmission':'Caixa','drive_type':'Tração','doors':'Portas','vehicle_type':'Tipo de veículo','body_class':'Carroçaria','version':'Versão','series':'Série','seats':'Lotação','plant_country':'País de fabrico','cylinders':'Cilindros','transmission_speeds':'Relações de caixa'}
