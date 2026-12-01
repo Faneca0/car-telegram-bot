@@ -4,6 +4,7 @@ Mantém a API existente de database, connectors e message_formatter.
 from __future__ import annotations
 
 import asyncio
+import admin_status
 import hmac
 import html
 import json
@@ -836,7 +837,10 @@ async def _report(msg, context, kind, identifier, key):
             protected = (provider or {}).get('status') == 'ok'
             if protected:
                 pdf_blocks = clean_dashboard.independent_pdf_blocks(result, history, photos)
-                export_photos = [picture for block in pdf_blocks for picture in block['images']]
+                export_photos = [picture for block in pdf_blocks
+                                 if block['title'] == 'Fotografias de épocas diferentes' for picture in block['images']]
+                export_photos.extend(picture for block in pdf_blocks
+                                     if block['title'] != 'Fotografias de épocas diferentes' for picture in block['images'])
                 export_pages = []
             else:
                 pdf_blocks = clean_dashboard.blocks(fields, result, report, provider, history, photos)
@@ -1404,6 +1408,16 @@ async def pdf_cmd(update, context):
         await update.message.reply_document(document=io.BytesIO(data), filename=pdf_report.filename(selected[1]))
 
 
+async def status_cmd(update, context):
+    if not await _allowed(update, context):
+        return
+    if OWNER_ID <= 0 or update.effective_user.id != OWNER_ID:
+        return
+    status = await asyncio.to_thread(admin_status.report)
+    if _session_active(context):
+        await _reply(update.message, status)
+
+
 async def compare_cmd(update, context):
     if not await _allowed(update, context):
         return
@@ -1563,7 +1577,7 @@ def main():
     if OWNER_ID == 0:
         print("Modo configuração: envia /start para obter o ID e define OWNER_ID. Nenhum acesso ativo.")
     app = Application.builder().token(TELEGRAM_TOKEN).concurrent_updates(False).post_init(_post_init).build()
-    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("comparar", compare_cmd), ("oficina", workshop_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
+    for command, handler in (("start", start), ("convite", invite_cmd), ("novo", new_cmd), ("relatorio", report_cmd), ("pdf", pdf_cmd), ("comparar", compare_cmd), ("estado", status_cmd), ("oficina", workshop_cmd), ("ia", ai_cmd), ("entrar", login_cmd), ("bloquear", lock_cmd), ("valor", market_cmd), ("dados", data_cmd), ("fontes", sources_cmd), ("investigar", investigate_cmd), ("pesquisa", search_cmd), ("custo", cost_cmd), ("iuc", finance_cmd), ("isv", finance_cmd), ("importacao", finance_cmd), ("km", mileage_cmd), ("registar", observation_cmd), ("apagarregistos", delete_observations_cmd)):
         app.add_handler(CommandHandler(command, handler))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.TEXT & ~filters.COMMAND, handle_text))
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.PHOTO, handle_photo))

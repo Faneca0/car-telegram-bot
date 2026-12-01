@@ -24,3 +24,11 @@ class PurchaseToolsTests(TestCase):
         ])
         self.assertEqual(len(blocks), 1)
         self.assertEqual(blocks[0]['rows'], [('Inundação', 'Pedir peritagem')])
+
+    def test_compare_does_not_infer_costs_for_the_other_vehicle(self):
+        facts = purchase_tools.comparison_facts([
+            block('Custos de propriedade · projeção', [('1 ano', '12 000 € · subtotal conhecido')]),
+        ])
+        result = purchase_tools.comparison_text([('AA-00-AA', facts), ('BB-11-BB', {})])
+        self.assertIn('AA-00-AA · 12 000 € · subtotal conhecido', result)
+        self.assertIn('BB-11-BB · Por apurar', result)

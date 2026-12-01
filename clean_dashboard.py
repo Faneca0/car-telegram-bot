@@ -8,6 +8,7 @@ import history_sources as hs
 import investigation_pt
 import purchase_intel
 import evidence_report
+import photo_history
 import odometer_evidence
 from portugal_costs import electric_scenario
 from document_specs import FIELDS as DOCUMENT_FIELDS, BUDGET_FIELDS, ELECTRIC_FIELDS, IMPORT_FIELDS
@@ -360,6 +361,7 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None, s
         add('Observações visuais · IA',vr,join(visual.get('association'),'Suspeitas visuais; não são diagnóstico nem prova de sinistro.'))
         if vr: out[-1]['zone_map']=[z for z,_ in vr if z!='Zona não localizada']
     pictures=[]
+    dated_pictures = []
     for item in photos.get('photos',[]) if photos.get('status') in ('ok','partial') else []:
         try:
             with Image.open(io.BytesIO(item['data'])) as im:
@@ -367,9 +369,18 @@ def blocks(fields, analysis, report, provider=None, history=None, photos=None, s
                 caption = 'Matrícula coincidente por OCR'
                 if item.get('published_on'):
                     caption = join(caption, 'Anúncio de ' + date_label(item['published_on']), item.get('source'))
-                pictures.append((im.convert('RGB'), caption))
+                picture = im.convert('RGB')
+                pictures.append((picture, caption))
+                if item.get('published_on'):
+                    dated_pictures.append((picture, item['published_on']))
         except (KeyError,ValueError,OSError,TypeError): pass
     add('Fotografias públicas',[],'Correspondência OCR indicativa; identidade, data e danos não certificados.',images=pictures)
+    if not history.get('identity_conflict') and not any(
+            alert.get('code') == 'IDENTITY_CONFLICT' for alert in analysis.get('alerts', ())):
+        comparison = photo_history.side_by_side(dated_pictures)
+        if comparison:
+            add('Fotografias de épocas diferentes', [],
+                'As datas correspondem às publicações. Confirma a identidade e o estado nas fontes.', images=[comparison])
     decoded_specs = (history.get('vpic') or {}).get('specs', {})
     if str(fields.get('specs_source', '')).startswith('NHTSA vPIC'):
         decoded_specs = {**fields, **decoded_specs}

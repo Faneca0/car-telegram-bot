@@ -14,9 +14,15 @@ venv=${4:-.venv}
 database=${5:-car_reports.db}
 [[ $(git -C "$root" rev-parse --show-toplevel) == "$root" ]]
 [[ -z $(git -C "$root" status --porcelain --untracked-files=no) ]]
-release_ref=refs/heads/codex/carbot-v9
+series=${CARBOT_RELEASE_SERIES:-9}
+case $series in
+    9) pinned=${CARBOT_V9_REVISION:-} ;;
+    10) pinned=${CARBOT_V10_REVISION:-} ;;
+    *) echo 'Série de lançamento inválida.' >&2; exit 2 ;;
+esac
+release_ref="refs/heads/codex/carbot-v$series"
 if [[ $input == --origin ]]; then
-    release=${CARBOT_V9_REVISION:-}
+    release=$pinned
     [[ $release =~ ^[0-9a-f]{40}$ ]]
     git -C "$root" fetch --no-tags origin "$release_ref"
     [[ $(git -C "$root" rev-parse FETCH_HEAD) == "$release" ]]
@@ -47,7 +53,7 @@ elif ! git -C "$root" merge-base --is-ancestor "$old" "$release"; then
         merge_dir=$stage/source
         conflicts=$(git -C "$merge_dir" diff --name-only --diff-filter=U)
         # Resolve only the exact file versions reviewed in the V8.2 server reconciliation.
-        if [[ $conflicts == $'clean_dashboard.py\ninvestigation_pt.py' ]] &&
+        if [[ $series == 9 && $conflicts == $'clean_dashboard.py\ninvestigation_pt.py' ]] &&
            [[ $(git -C "$merge_dir" rev-parse :1:clean_dashboard.py :2:clean_dashboard.py :3:clean_dashboard.py) == \
               $'b9398ecaa017cba5cd4c02c8c475770ae3809fce\n1c4a07a04170de24457f7d96bc17c20747e7af00\n91d6c39d77b21279e8bb4783e86421a9ba80e1b8' ]] &&
            [[ $(git -C "$merge_dir" rev-parse :1:investigation_pt.py :2:investigation_pt.py :3:investigation_pt.py) == \
@@ -68,7 +74,7 @@ fi
 git -C "$root" merge-base --is-ancestor "$old" "$target"
 git -C "$root" merge-base --is-ancestor "$release" "$target"
 [[ $(git -C "$root" rev-parse HEAD) == "$old" ]]
-target_ref="refs/heads/carbot-local-v9-$target"
+target_ref="refs/heads/carbot-local-v$series-$target"
 git -C "$root" update-ref "$target_ref" "$target"
 git -C "$root" show "$target:deploy/update-ubuntu.sh" > "$stage/update.sh"
 CARBOT_LOCAL_REF=1 bash "$stage/update.sh" "$root" "$service" "$target_ref" "$venv" "$database"
